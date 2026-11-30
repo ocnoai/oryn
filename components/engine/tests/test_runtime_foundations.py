@@ -106,16 +106,18 @@ def test_mlc_is_not_a_foundation() -> None:
 
 def test_foundation_revocation_invalidates_adapters_and_safe_rollback_is_explicit() -> None:
     registry = builtin_foundation_registry()
-    registry.revoke_foundation("oryn.runtime.mlx", "1.3.0")
+    foundation_id = "oryn.runtime.mlx"
+    version = registry.active_foundation(foundation_id).version
+    registry.revoke_foundation(foundation_id, version)
 
     with pytest.raises(ManifestError) as inactive:
-        registry.active_foundation("oryn.runtime.mlx")
+        registry.active_foundation(foundation_id)
     assert inactive.value.code == "FOUNDATION_NOT_INSTALLED"
     assert registry.adapter_for_legacy_pack("oryn.mflux-mlx") is None
     assert registry.adapter_for_legacy_pack("oryn.ace-step-mlx") is None
 
     with pytest.raises(ManifestError) as revoked:
-        registry.activate_foundation("oryn.runtime.mlx", "1.3.0")
+        registry.activate_foundation(foundation_id, version)
     assert revoked.value.code == "FOUNDATION_REVOKED"
 
     # A rollback reconstructs authority from the earlier signed catalog; revocation is never

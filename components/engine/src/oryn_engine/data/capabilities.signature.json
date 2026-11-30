@@ -2,12 +2,12 @@
   "payload": {
     "kind": "oryn-capability-build",
     "schemaVersion": 1,
-    "sha256": "d6e0540ce0abf5dc4604d2ade2344feb11117e9b6c291c9fca3063b969c64199"
+    "sha256": "e1f0e5cf10ec6bfb9e73f88c370cc7346f89757b185fdc7a3576cead6d995b95"
   },
   "integrity": {
     "algorithm": "rsa-sha256",
     "keyId": "oryn-sprint47-development-2026",
-    "digest": "50feba177860f395d70e154217177928fa4c216639e5ba4295cbbd11446c331c",
-    "signature": "Z1pMho6a7t32N9Rs9LU9l9K1KprAJJPxI1bRptKq4EuDwjcL7i4MYmdX0J2CBnG53ntF8JrtZrV1fmGxHGuRxuRetL3thGvK0UmOkPegGF8VvngZTc9BqmSGhKNMFF4qjhbP51HzdGB2/j+055hH8hJrRiVp4PWWYMBluyH0C47xreYsBF6RmA4InuWe0zm1AQq6F3HaI/aNNB57ChaqB5fewDsGs0WOMbg+oEvxrlYfNigtUD6atksJhnonF10p/9MSHTHIaBwVCn68ZoAOYAa5MOnMmTGyi2xDSqpHf6gcYUZ1LqxIdPHCRgzBd6VggklutuAi/0wxrH55ezwpnyl79arCLpSsJaiR9XNF7C9eu1zduuzNn/Y31W9V06ZxTu6jm2fXTCwbvKPoO3wY08iOkcMGjCVBq7G2r2Gdhom4CQfcSS735ECshBWjN4t29CUXtYBaMCikJPYm9usUiIXun1Jo8ybYCIl9ObPCIX/3T8RvFJQjd2sflA9u+cad"
+    "digest": "c02a480905c17fda84f6a8b9a83634a2474ced2b61a626097821937cef24eca4",
+    "signature": "4ghxhMOF8wzBoa0TcWZPXkrINpwlPB2KVS+abYph6YTy5j2Ng0uAmtl57ynE4N9yLDsO6ZDEXvkYxJYBfGsN50cf2b48AnwolDPpCYfepqOQKIk3kMI0WWF6cOWpw0uAvaXkWDG2pnQgfwpBWuZCaBNS06upe4X3eZD+W9WqHtj8oZ9lAoFakPUNlWa4+mdsV8MSg8unO9WddaJwSemRSonX1/VNR2prABXKVNBJEcu0uUgZQf5p5aJMIqDej55xkhSDloiHii7NQsS58/E5paRb+j6hAbcBVxE6ccZASNXJ40cQbo3svtOfxEE5aK8UyYkM1OyV/L1xlPBaGZbR0gvz5fp6+a2tfKpF0JhqTQbPOIQuxYfAVx3OlmQbhi9TCjRq8pCW2N4mme0vKxArH/0JCSR7b8f9llwm4+6BxITUPS+VosnwDgfrQ//cep7jHKfwElq3N9PeDoJYMnCqe3ULtYhgIIW4lDNo+tzTkba0q7SnO8GDTHSWNUK1lHfT"
   }
 }

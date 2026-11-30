@@ -2518,12 +2518,9 @@ class RunnerRegistry:
                 if _supports_whisper_attention_timestamps(handle.model):
                     generate_options["return_token_timestamps"] = True
                     if handle.backend == "mps":
-                        # Transformers 5.17's deferred Metal stop check assumes
-                        # cache.layers, which EncoderDecoderCache does not expose.
-                        # A static cache keeps KV reuse and avoids that rollback
-                        # path while retaining attention-derived word timestamps.
-                        generate_options["cache_implementation"] = "static"
-                        generate_options["disable_compile"] = True
+                        # Deferred Metal stopping rolls back the encoder-decoder
+                        # cache returned alongside the token timing data.
+                        generate_options["cache_implementation"] = "dynamic"
             with torch.inference_mode():
                 if handle.family == "qwen3-asr":
                     token_ids = handle.model.generate(**qwen_inputs, **generate_options)
