@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, type BigIntStats } from 'node:fs';
 import { chmod, mkdir, mkdtemp, open, realpath, rm, statfs, unlink } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { RandomAccessReader, ZipFile } from 'yauzl';
@@ -19,6 +20,10 @@ const GiB = 1024 ** 3;
 const MAX_ZIP_BYTES = 8 * GiB;
 const MAX_UNPACKED_BYTES = 32 * GiB;
 const APP_NAME = 'Oryn Browser.app';
+// Electron's patched filesystem treats app.asar as a directory during recursive removal.
+const removeVerificationScratch: typeof rm = process.versions.electron
+  ? (createRequire(import.meta.url)('original-fs') as typeof import('node:fs')).promises.rm
+  : rm;
 
 export interface UpdatePayloadIdentity {
   version: string;
@@ -620,7 +625,7 @@ export async function verifyUpdateArchive(
   } finally {
     if (retained !== undefined) closeSync(retained);
     try {
-      await rm(scratch, { recursive: true, force: true });
+      await removeVerificationScratch(scratch, { recursive: true, force: true });
     } catch {
       archive?.close();
       fail('APP_UPDATE_VERIFICATION_CLEANUP_FAILED');
