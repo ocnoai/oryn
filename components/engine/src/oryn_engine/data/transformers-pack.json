@@ -3,14 +3,14 @@
     "kind": "runtime-pack",
     "schemaVersion": 1,
     "packId": "oryn.transformers-pytorch",
-    "version": "0.33.0",
+    "version": "0.34.0",
     "publisher": "oryn.first-party",
     "abi": "1",
     "runtime": {
       "kind": "python",
       "entrypoint": "oryn_engine.runtime_packs.transformers_worker"
     },
-    "dependencyClosure": "oryn-engine-tf5.23.0-torch2.15-native32-numericarchive5-wide-retrieval-librosa0.11-ct2-4.9.0-py312",
+    "dependencyClosure": "oryn-engine-tf5.24.1-torch2.15-native32-numericarchive5-wide-retrieval-librosa0.11-ct2-4.9.1-py312",
     "runners": [
       {
         "runnerId": "transformers.chat",
@@ -125,7 +125,7 @@
   "integrity": {
     "algorithm": "rsa-sha256",
     "keyId": "oryn-sprint47-development-2026",
-    "digest": "b92e00352ab8b4927ac7fe6899d69a0bcbd65dd49ea24012d6ab83321eca6a0c",
-    "signature": "C3DB/wvjd/qEFxQbMl9JkyX74Yw32EMdmo1XdfBVrHWff0pYQvNvF4QgY/2yrPQL1B7HcWQAyPPi15oZ8esLlzffKALKo1MEfvV6ykLJ/Xs+pP9ONFrka6LSyCB3tVeMn2j9WNo0KeJhNf1FNgHUleKi3qyKsJp75gDF8JK9e8Hlr1oL+UVVpYeb+V13fmsImcKh2IauZjA+ZJ3lnJ8h+q24BJPFy19jRE96vBwWtsM2nOoSxdtvzQSl6Qn1DzQxhUlvZHYnUe1DvKNxp42ZsA75egND1RYlyBLgFpRZxOGAuHUJM0nzDsIzzy2MO/XHW3GT7F/GNK5IC9gTV+1a5kwoANsEcjRbY9c5JMq4bU2/MiJIk9Xaq/1TOiCHmJdeqcS5/Oqmt6vTRmPW3PMe3CglFBX36cu3V06gOPXhSbwrfuIDKuZwkxArZAtCMTd3D55e7nm3mfGhz1roZJwqL2HsMIFMmcj+W4pM0ff5tW2JEhaSp4RYWC7lJCUv9uFM"
+    "digest": "f6ae71ac75b640b49bcc925e9421156c31f6588c6e77c423749e128cfc025d6c",
+    "signature": "ddTe2fTVNsBwKYsUmKWIIPRjP1VLnS+7rWGjVDofmYUnozaIOPIRbxyvxI8PMrMu1K29ErnLRSQml/WwPxcyTckNxCW+EGA31tmjZePr3otIZwl/BBVcUA+Jhc75VK0wsISM+hlWfsbWekUAwUkpThtQ/n7fl1lU/wDphBEE0vUMOdyiz36cEtZeG78gQfDBWzEURczwX0tFnnKwU4aGbM2G1/rWFvAiO1ZAg+RcGKsmKOZ4SOWkh/nKdrgrsLoX0YCYLlh0mruaAi47Lu01ZKkhjIcL2adRGaCdEaZDSh56iogFCAUPT4gAiUT5t3B2BV+KUdLo+cDcATp9CKk04+sgSyZUj5i5hZiC4CD6lnLaKyFDj55Ylmf1HnWCfO/alHzdP4uFHrfmTDPF5/ynGqcGnEihTg/OEviZMbsPvnOl439jRYp1AlLsD8/1bdjzdClatngc+6aQc4n7k3/hNbtXnJ2ykwL8rDSbtBE1hBVlQ992j96QB/k+v8oIj8c8"
   }
 }

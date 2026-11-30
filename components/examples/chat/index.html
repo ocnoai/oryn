@@ -3,28 +3,87 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Chat with local AI models directly in Oryn Browser." />
     <title>Oryn Local Chat</title>
   </head>
   <body>
-    <main>
-      <header>
-        <p class="eyebrow">Oryn reference application</p>
-        <h1>Local streaming chat</h1>
-        <p id="status" aria-live="polite">Checking Oryn runtime…</p>
-      </header>
-      <form id="chat-form">
-        <label for="prompt">Message</label>
-        <textarea id="prompt" rows="4" required>Explain KV cache in one sentence.</textarea>
-        <label for="max-tokens">Maximum response length</label>
-        <select id="max-tokens">
-          <option value="96" selected>Short · 96 tokens</option>
-          <option value="256">Medium · 256 tokens</option>
-          <option value="512">Long · 512 tokens</option>
-        </select>
-        <button id="send" type="submit">Generate locally</button>
+    <div class="app">
+      <aside class="sidebar" aria-label="Saved conversations">
+        <header class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span>Oryn Local Chat</span>
+        </header>
+        <button id="new-chat" class="new-chat" type="button" disabled>
+          <span aria-hidden="true">+</span> New chat
+        </button>
+        <nav id="chat-list" class="chat-list" aria-label="Chats"></nav>
+        <p class="sidebar-note">Saved on this device</p>
+      </aside>
+
+      <main class="workspace">
+        <header class="topbar">
+          <div class="heading">
+            <h1 id="chat-title">New chat</h1>
+            <p id="status" role="status">Connecting to Oryn…</p>
+            <button id="retry-runtime" class="secondary" type="button" hidden>Retry connection</button>
+          </div>
+          <div class="settings">
+            <div class="model-setting">
+              <label for="model">Local model</label>
+              <select id="model"></select>
+            </div>
+            <button id="delete-chat" class="secondary danger" type="button" hidden>Delete chat</button>
+          </div>
+          <div id="custom-model-setting" class="custom-model" hidden>
+            <label for="custom-model">Hugging Face repository</label>
+            <input id="custom-model" placeholder="owner/model" autocomplete="off" spellcheck="false" aria-describedby="model-error" />
+            <p id="model-error" role="status"></p>
+          </div>
+        </header>
+        <p id="storage-status" class="storage-status" role="alert" hidden></p>
+
+        <div id="transcript" class="transcript" aria-label="Conversation" tabindex="0">
+          <div id="empty-chat" class="empty-chat">
+            <h2>What’s on your mind?</h2>
+            <p>Start a conversation with a model running on your device.</p>
+            <button id="try-prompt" class="secondary" type="button">Explain how a KV cache works</button>
+          </div>
+          <section id="conversations" class="messages" aria-label="Messages"></section>
+        </div>
+
+        <form id="chat-form" class="composer">
+          <div class="composer-box">
+            <label class="visually-hidden" for="prompt">Message</label>
+            <textarea id="prompt" placeholder="Message your local model" rows="2" maxlength="32768" required></textarea>
+            <div class="composer-actions">
+              <div class="response-length">
+                <label class="visually-hidden" for="max-tokens">Maximum response length</label>
+                <select id="max-tokens">
+                  <option value="96">Short · 96 tokens</option>
+                  <option value="256" selected>Medium · 256 tokens</option>
+                  <option value="512">Long · 512 tokens</option>
+                </select>
+              </div>
+              <button id="stop" class="secondary" type="button" hidden>Stop</button>
+              <button id="send" type="submit" disabled>Send <span aria-hidden="true">↑</span></button>
+            </div>
+          </div>
+          <p class="composer-note">Enter to send · Shift + Enter for a new line</p>
+        </form>
+      </main>
+    </div>
+
+    <dialog id="delete-dialog">
+      <form method="dialog">
+        <h2>Delete this chat?</h2>
+        <p>The conversation will be removed from this device.</p>
+        <div class="dialog-actions">
+          <button class="secondary" value="cancel" autofocus>Cancel</button>
+          <button class="delete-confirm" value="delete">Delete chat</button>
+        </div>
       </form>
-      <section id="conversations" aria-label="Chat jobs"></section>
-    </main>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

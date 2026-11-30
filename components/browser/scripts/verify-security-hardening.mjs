@@ -66,10 +66,10 @@ const lock = readFileSync(
   join(workspaceRoot, 'packaging', 'mlx-foundation-macos-arm64-py312.lock.txt'),
   'utf8',
 );
-requireText(lock, 'mlx==0.32.4', 'MLX must be pinned to the patched release');
-requireText(lock, 'mlx-metal==0.32.4', 'MLX Metal must match the patched release');
+requireText(lock, 'mlx==0.32.5', 'MLX must be pinned to the patched release');
+requireText(lock, 'mlx-metal==0.32.5', 'MLX Metal must match the patched release');
 const runtimeSpec = readFileSync(join(workspaceRoot, 'packaging', 'runtime-spec.json'), 'utf8');
-requireText(runtimeSpec, '"mlx": "0.32.4"', 'runtime specification must require patched MLX');
+requireText(runtimeSpec, '"mlx": "0.32.5"', 'runtime specification must require patched MLX');
 if (process.env.ORYN_VERIFY_STAGED_RUNTIME === '1') {
   const stagedMLX = join(
     workspaceRoot,
@@ -81,10 +81,10 @@ if (process.env.ORYN_VERIFY_STAGED_RUNTIME === '1') {
     'site-packages',
   );
   if (
-    !existsSync(join(stagedMLX, 'mlx-0.32.4.dist-info')) ||
-    !existsSync(join(stagedMLX, 'mlx_metal-0.32.4.dist-info'))
+    !existsSync(join(stagedMLX, 'mlx-0.32.5.dist-info')) ||
+    !existsSync(join(stagedMLX, 'mlx_metal-0.32.5.dist-info'))
   ) {
-    fail('staged packaged runtime is missing the patched MLX 0.32.4 closure; reassemble it');
+    fail('staged packaged runtime is missing the patched MLX 0.32.5 closure; reassemble it');
   }
 }
 

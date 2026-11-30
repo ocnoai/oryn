@@ -20,7 +20,7 @@ from unittest.mock import patch
 from oryn_engine.model_metadata import parse_metadata
 
 PACK_ID = "oryn.mlx-audio"
-MLX_AUDIO_VERSION = "0.6.6"
+MLX_AUDIO_VERSION = "0.6.8"
 TASK_CONTRACTS = {
     "text-to-speech": "speech-synthesis-v1",
     "automatic-speech-recognition": "transcription-v1",

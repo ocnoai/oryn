@@ -21,6 +21,7 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     output = root / "src/oryn_engine/data"
+    runtime_spec = json.loads((root.parent / "browser/packaging/runtime-spec.json").read_text())
     key_id = "oryn-sprint47-development-2026"
     with tempfile.TemporaryDirectory(prefix="oryn-build-signing-") as temporary:
         key = Path(temporary) / "development.pem"
@@ -39,12 +40,22 @@ def main():
             )
         )
         foundation["payload"].update(
-            version="1.3.0", dependencyClosure="oryn-engine-py312-torch2.15-tf5.23-ct2-4.9.0"
+            version="1.4.0", dependencyClosure="oryn-engine-py312-torch2.15-tf5.24.1-ct2-4.9.1"
         )
         foundation["payload"]["formats"] = sorted(
             set(foundation["payload"]["formats"]) | {"ctranslate2", "torch-numeric-zip"}
         )
         (output / "pytorch-foundation.json").write_text(json.dumps(foundation, indent=2) + "\n")
+        mlx_path = output / "mlx-foundation.json"
+        mlx_foundation = json.loads(mlx_path.read_text())
+        mlx_spec = runtime_spec["runtimeFoundations"]["oryn.runtime.mlx"]
+        mlx_foundation["payload"].update(
+            version=mlx_spec["version"], dependencyClosure=mlx_spec["dependencyClosure"]
+        )
+        mlx_foundation["payload"]["quantizations"] = sorted(
+            set(mlx_foundation["payload"]["quantizations"]) | {"int3"}
+        )
+        mlx_path.write_text(json.dumps(mlx_foundation, indent=2) + "\n")
         subprocess.run(
             [
                 sys.executable,
@@ -128,21 +139,12 @@ def main():
                     # Individual bindings validate their config/tokenizer/label
                     # dependencies. The shared audio/vision pack needs no tokenizer.
                     payload["requiredFiles"] = ["*.onnx"]
-            if name in {"kokoro-pack.json", "mlx-foundation.json"}:
-                specification = json.loads(
-                    (root.parent / "browser/packaging/runtime-spec.json").read_text()
-                )
-                specification = (
-                    specification["runtimePacks"]["oryn.kokoro-onnx"]
-                    if name == "kokoro-pack.json"
-                    else specification["runtimeFoundations"]["oryn.runtime.mlx"]
-                )
+            if name == "kokoro-pack.json":
+                kokoro_spec = runtime_spec["runtimePacks"]["oryn.kokoro-onnx"]
                 payload.update(
-                    version=specification["version"],
-                    dependencyClosure=specification["dependencyClosure"],
+                    version=kokoro_spec["version"],
+                    dependencyClosure=kokoro_spec["dependencyClosure"],
                 )
-                if name == "mlx-foundation.json":
-                    payload["quantizations"] = sorted(set(payload["quantizations"]) | {"int3"})
             if name == "llama-pack.json":
                 specification = json.loads(
                     (root.parent / "browser/packaging/runtime-spec.json").read_text()
@@ -260,7 +262,7 @@ def main():
                     catalog.read_bytes()
                 ).hexdigest()
             if name == "pack-catalog.json":
-                payload["catalogVersion"] = 8
+                payload["catalogVersion"] = 9
                 for item in payload["packs"]:
                     if item["packId"] == "oryn.mlx-audio":
                         replacement = json.loads((output / "mlx-audio-pack.json").read_text())

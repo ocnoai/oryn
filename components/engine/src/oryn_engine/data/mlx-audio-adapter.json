@@ -8,7 +8,7 @@
     "foundation": {
       "id": "oryn.runtime.mlx",
       "abi": "1",
-      "minimumVersion": "1.3.0"
+      "minimumVersion": "1.4.0"
     },
     "architectures": [],
     "formats": [
@@ -59,7 +59,7 @@
   "integrity": {
     "algorithm": "rsa-sha256",
     "keyId": "oryn-sprint47-development-2026",
-    "digest": "88a475a1e278b539331a8c4d2c6d0d0f2024ada666771604f3aec844a70819db",
-    "signature": "APTcG+zjWQup4/yVVBCfi0yiqV4gv+S3RVRYXK5WENnJstPxMo2/LWGyh1uEKVkLYLd8Z+27Up2L17lQik5L+RQpRw/jtwUKQ570rQQty7cwPUgb2ybgtpKPggwhpraxytimJUxvliIUlYy83As9X19zfglY8weq1Xk0C5dpWyLIm+oP0FOxBOIklsm6TakhOOjklfYLEywHu0k2vtLNeDeTs036/wTrghjk1ylwnOP+fK0+aWt0jc0s2Mjf/oLyjvgrlQCHLuZz22cF6gZDWvj75I2L3sq/XIoZqHutkZ60ijDIxzEuM17PzALHuWXXJvy8PfRUpm+RH3eIfCITLtCuiUYtRjbtB11d/6Q5eUn5GEI74F7mrRUE1YJzCCge65uDPfa4Zp98h7M0KQLauXfcMzjyssmRQC6uO98orGwZWChWLfPJBV/W8x35FnZZbYXR6cTH5BS2VJYeMDnxCtjY3Vim995GMVq11AWuK+21LEPZtzZGOptFb61OdgVY"
+    "digest": "deb2131c64e8a9508138804a27e3a0bfe6bc6ee572147e1f68c04182681d16da",
+    "signature": "E2yJe/CxnzJGUIL8KmybH7QhLr9KSsGWIL008UpCBdrakEAB2OWrSjB2t9aWPGovq6SQOtPls9Lpw8K5QADRdxLF6EioKwsA8p/a/xerW0SgyqA8oP6PEcXK6Bnr3YDTCgdaNf91f8GO8gYa5p4pD7rXztBu6GG5c9yIlq21NZEZW12Kd9YKdhUY0on70VePUJNxnW3Ho3PsDkRtxE/v3vfKSLQWdj8CO7pF4kwdg/NvOqQjtOKbsz4HL4mvtc3LYxp3drLy1DLG1TC6DEm1+ovtEkqQstyBiS0tYF/kKBQFBx5jdxPPRyER2bA8vpxvhX7naKhaXGw3KVwlahaqmVE58Zw6aa1URHhuyOZfnVcAcSYrMQ7milGd2nAEnZHOc1mtqxf4p9g7pU2H68j8vum5/NpJ6vD0RAV5hH3Kvsnq1Eivy0+xg4Gd5v2yB6jWardie8tD62eJnxDtK8ks+w4FYiOw3NTTbbpDWYvrsGfJDoBIjMhQMDDivJnHDSpN"
   }
 }

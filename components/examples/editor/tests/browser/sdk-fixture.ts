@@ -43,6 +43,16 @@ export interface FixtureOptions {
 
 type FixtureWindow = Window & { __editorSDKFixture: FixtureControl };
 
+export async function dismissOrynBrowserAlert(page: Page): Promise<void> {
+  await page
+    .getByRole("dialog", {
+      name: "This feature needs Oryn Browser",
+      exact: true,
+    })
+    .getByRole("button", { name: "Not now", exact: true })
+    .click();
+}
+
 /** Installs only the injected Browser boundary. The app still uses its packaged SDK. */
 export async function installSDKFixture(page: Page): Promise<void> {
   await page.addInitScript(() => {

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { dismissOrynBrowserAlert } from "./sdk-fixture";
 
 async function newOpen(page: Page) {
   await page.getByRole("button", { name: "New document" }).click();
@@ -40,6 +41,7 @@ test("Open writing, formatting, ideas, clone, search, reload and safe HTML expor
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
+  await dismissOrynBrowserAlert(page);
   await expect(page.getByRole("heading", { name: /Make room/ })).toBeVisible();
   await expect(
     page.getByText(/Editing, protection and export work without AI/),
@@ -66,6 +68,7 @@ test("Open writing, formatting, ideas, clone, search, reload and safe HTML expor
   await idea.fill("An idea attached to this paragraph");
   await expect(page.getByText("Saved locally", { exact: true })).toBeVisible();
   await page.reload();
+  await dismissOrynBrowserAlert(page);
   await page.getByRole("button", { name: /The shared garden/ }).click();
   await expect(editor).toContainText("A synthetic shared paragraph");
   await expect(page.locator(".rich-editor-idea textarea").first()).toHaveValue(
@@ -112,6 +115,7 @@ test("Alice and Bob are equal; lock clears private search, titles and text; Open
   page,
 }) => {
   await page.goto("/");
+  await dismissOrynBrowserAlert(page);
   await newOpen(page);
   await fillDocument(
     page,
@@ -131,6 +135,7 @@ test("Alice and Bob are equal; lock clears private search, titles and text; Open
     .fill("Alice-secret");
   const second = await page.context().newPage();
   await second.goto("/");
+  await dismissOrynBrowserAlert(second);
   await expect(second.locator("body")).not.toContainText("Alice-secret");
   await expect(
     second.getByRole("button", { name: /Shared sunshine/ }),
@@ -202,6 +207,7 @@ test("Protection changes and cross-tab locks preserve the owner boundary", async
 }) => {
   page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/");
+  await dismissOrynBrowserAlert(page);
   await createUser(page, "Alice", "A long private passphrase for Alice");
   await newOpen(page);
   await fillDocument(
@@ -221,6 +227,7 @@ test("Protection changes and cross-tab locks preserve the owner boundary", async
   ).toContainText("formerly shared");
   const second = await page.context().newPage();
   await second.goto("/");
+  await dismissOrynBrowserAlert(second);
   await expect(second.locator("body")).not.toContainText("Convert-me");
   await second
     .getByRole("button", { name: "Local users", exact: false })
@@ -249,6 +256,7 @@ test("Mobile panels remain reachable and no workspace data is requested over the
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
   await page.goto("/");
+  await dismissOrynBrowserAlert(page);
   await page
     .getByRole("button", { name: "Start a document", exact: true })
     .click();

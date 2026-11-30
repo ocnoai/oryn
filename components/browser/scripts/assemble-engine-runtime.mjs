@@ -60,6 +60,7 @@ const qwenTtsRequirementsPath = join(
   'qwen-tts-pytorch-macos-arm64-py312.lock.txt',
 );
 const specification = JSON.parse(readFileSync(specificationPath, 'utf8'));
+const runtimeWheelEnvironment = { ...process.env, MACOSX_DEPLOYMENT_TARGET: '14.0' };
 
 if (process.platform !== 'darwin' || process.arch !== 'arm64') {
   fail('The initial packaged runtime must be assembled on macOS arm64.');
@@ -102,18 +103,25 @@ const bundledPython = join(runtimeRoot, 'bin', 'python3.12');
 rmSync(sitePackages, { recursive: true, force: true });
 mkdirSync(sitePackages, { recursive: true, mode: 0o755 });
 
-run('uv', [
-  'pip',
-  'install',
-  '--python',
-  bundledPython,
-  '--target',
-  sitePackages,
-  '--only-binary',
-  ':all:',
-  '--requirements',
-  requirementsPath,
-]);
+run(
+  'uv',
+  [
+    'pip',
+    'install',
+    '--python',
+    bundledPython,
+    '--python-platform',
+    'aarch64-apple-darwin',
+    '--target',
+    sitePackages,
+    '--only-binary',
+    ':all:',
+    '--require-hashes',
+    '--requirements',
+    requirementsPath,
+  ],
+  runtimeWheelEnvironment,
+);
 run('uv', [
   'pip',
   'install',
@@ -184,16 +192,25 @@ writeFileSync(
 );
 const mlxFoundationSitePackages = join(mlxFoundationRoot, 'site-packages');
 mkdirSync(mlxFoundationSitePackages, { recursive: true, mode: 0o755 });
-run('uv', [
-  'pip',
-  'install',
-  '--python',
-  bundledPython,
-  '--target',
-  mlxFoundationSitePackages,
-  '--requirements',
-  mlxFoundationRequirementsPath,
-]);
+run(
+  'uv',
+  [
+    'pip',
+    'install',
+    '--python',
+    bundledPython,
+    '--python-platform',
+    'aarch64-apple-darwin',
+    '--target',
+    mlxFoundationSitePackages,
+    '--only-binary',
+    ':all:',
+    '--require-hashes',
+    '--requirements',
+    mlxFoundationRequirementsPath,
+  ],
+  runtimeWheelEnvironment,
+);
 writeFileSync(
   join(mlxFoundationSitePackages, 'oryn-runtime-foundation.json'),
   `${JSON.stringify(
@@ -853,7 +870,7 @@ const expectedPackIds = [
   'oryn.transformers-pytorch',
 ];
 if (
-  packCatalog.version !== 8 ||
+  packCatalog.version !== 9 ||
   !/^[a-f0-9]{64}$/u.test(packCatalog.digest ?? '') ||
   packCatalog.publisher !== 'oryn.first-party' ||
   JSON.stringify(packCatalog.packs) !== JSON.stringify(expectedPackIds)

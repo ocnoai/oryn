@@ -386,7 +386,7 @@ def test_offline_worker_repeated_native_generation(tmp_path):
     assert mlx_lm_worker.generate(payload) == dict(text="!!!", backend="mlx")
     for _ in range(2):
         envelope = dict(
-            abi="1", packId="oryn.mlx-lm", version="0.11.0", command="generate", payload=payload
+            abi="1", packId="oryn.mlx-lm", version="0.12.0", command="generate", payload=payload
         )
         run = subprocess.run(
             [sys.executable, "-m", "oryn_engine.runtime_packs.mlx_lm_worker"],

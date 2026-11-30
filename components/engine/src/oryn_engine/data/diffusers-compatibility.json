@@ -6,7 +6,7 @@
       "manifestId": "oryn.compat.tiny-random-sdxl-safetensors",
       "runtime": {
         "packId": "oryn.diffusers-pytorch",
-        "packVersion": "0.11.0",
+        "packVersion": "0.12.0",
         "runnerId": "diffusers.pipeline"
       },
       "model": {
@@ -69,8 +69,8 @@
     "integrity": {
       "algorithm": "rsa-sha256",
       "keyId": "oryn-sprint47-development-2026",
-      "digest": "8bcd4ad59b82cf6a4d1b7c8b1c79bde4a228490f1bd72689260818733df5ccf4",
-      "signature": "HB78tn6Qduj4IR+Hld3zkeYc0cgfH8aOfxy+3qF/9QtPsqFsG1jO7vMSuyWjMcMxLcU/S0vrQ/2/AsvIXQqWGsUH6rxmQLTeVDclAUPTZyuBlaB9P/vWyJKKsvr/FTYFGLdo7hpGAOKdnuUNdjPe8ra+FdRHepXCcAGNb9v7HvMCYvv6Wko36hdWyzDRqIU1qSqcf/ZH8smFKAvzv6VsB79+JoZVozpiDrwx0BI0rxYFYwu3CbWqcuunKOPfEjpGMiALxkUgAuWMEVcAnK5KnGz2TOE9LCv+EOb/dDplpr9f/usiP7sfAJgZ1bgbo/zg9ixJdh/vHIn8Ml4qXAhTywbctfQV2NRQUaZZozwCodQWHe8aXitr1V4Xg3j26J+HcinsfErVED4dDmBm7TlwWRkRTg0ui5j+v6Sv47xPYUL1ghPEJzhE9keR/Ac2b9uDpJgAf1t1FEku8uhABUwg8LhDfAPt9W7ph1jrPXuUS+qp+7Pfh/VvagevV+VSGhFJ"
+      "digest": "c1251ead5e3da52ed114eaab3c754482a99ff558f23d73ec229996ae884dcdbb",
+      "signature": "l/QuCnQoTnhTE/8AiSuRdszPAuDGm76RlGfE7D4l2KzGlHtyKTHlNwMglg2qw35G6NVeTFAqDuj9GeVtC9VRvwgzuxd4fFpkxBBM4yxRNxPGUDtobR68QH2rGLrykyihdILyWhg/yB0UbNfcCVgcQMEHN+k85QkZR6NuHtIhc1rphV5peKytbL2AhHV/L54KYCcU2OY1ANp57BcauvY+yRLUttubBPkq6RWwRzgchCMRWzDphhkO4u81CEUls13Py3Om4GaXt5mY6Z2STEpJjM0VS97zk+5QSYRHTn0rf3qNjEfHJqL+6UNhf5OiQ/1lBrcUDXPx0bWxuFv0BrMCAVWVPLdET5RI/HdyyS43j3376iEG5Spn3XxJxesJ/w5quyy4yCzdXR8iL5B9/i6U5cpt7lRrHocOGGSsdTRvCFJSlZMyOLEZeYdVh0U9OzMjlNJzrO8eNPaDYYeP17hYsetrlnwPtT4pBrJYo/mJZjR/JzyN7Pq7Pqog/GbCVh7x"
     }
   },
   {
@@ -80,7 +80,7 @@
       "manifestId": "oryn.compat.generic-safe-diffusers-image",
       "runtime": {
         "packId": "oryn.diffusers-pytorch",
-        "packVersion": "0.11.0",
+        "packVersion": "0.12.0",
         "runnerId": "diffusers.pipeline"
       },
       "model": null,
@@ -220,8 +220,8 @@
     "integrity": {
       "algorithm": "rsa-sha256",
       "keyId": "oryn-sprint47-development-2026",
-      "digest": "c17d200792680d236253205b37f78fa34f60eeae3cc7878b269352412e0f4b00",
-      "signature": "DuBHPGuptWEy+2vu+e/CZ13WNTknXUaAygixvHD+7ydpHq+BBJEjYEvsq4K1KHh9r+6F2Q6TuBnUXk8IfaUgu6sR3eLs09gAecomamPwHUJJQWwMXNaBYSZ8gYnddAYFv7JKtRCBNEQlSJTmfl+hMVEOJEqt7uPfn1uEj6QF0+E2ARQt5L+1bjAyZyWyeSJLc7P+Ll8YpwF35oIkZgnsoFCyBHmIFU0wwFTACeXI8Ryjbnwe5FQjkl73amltELnb9Qo4gbWJumA8s+qki8uPu+iJubd6nlL76EED2N/HmZvBm4wK5vBWVZSetbqmiJXr0w8qqIdCCmB7299dG1asegaeL7gGrCJP2c9xpxVyw9JM3fksUTqo1gICVk4/AdQ19WiAykqpp18AAxN51cg/yVvWaomc18Vv/LbADGwChyLd3mKV8BdmbVkGuCKgSdEY25SgxcPDlTLEGp8Z07XVV6ucDkww4nhRZPMP4Rb19uVrXTcGX1oV/yIQpEefCFOs"
+      "digest": "4ad4ea64b74a3aae37ee9c2aba4535d6c5df87d2316cce435c76dc55662940f9",
+      "signature": "E3l0ZsS3YvMBDRYnT4yuLrT3gJjdFu1PsLbKEDjazxuqBguhBmPTldUpbgtimePyHXFN9EpqIp0IeAqPHrAuh/0c+pfeSV2PmP1u5XzYes6TCBjR0L1n0Re64WmaPLxTuhkeFP+B4eEZGJ2YsKXkNCelpyDMcxpCpcR3vLIIoWUx05EObWtl7kyZ72W+dr6iCi/fwBeNlYCqtNZj3kLCiFuZe89nYIpLXkcPUmn50zQ5lPDXjuUsBLs5wtYzNJc505JgqWNSrfssyYi5deE7xUTT0t2nX7ZJjR8qjDHRNvN/qPggktFywOMTiZTUhawXsyyigCZLp9geQs5EVFNipV2r1mRu2Vuwy2usb8SaTUX7vdZdWrijpMfJgklLAPvgNmxtvEHwaQs1XhuA0w99iS73s01yeZm2ns+RZFdKgRw0EpTWXonyNmCtnISsrbqoIaaG1+OdgmUsvuWLvfaYUEkUwEMjKLV4XwqZl18fNf0Ec6jEQbWyr2mn8cSywm2o"
     }
   },
   {
@@ -231,7 +231,7 @@
       "manifestId": "oryn.compat.tiny-random-wan2.1-t2v",
       "runtime": {
         "packId": "oryn.diffusers-pytorch",
-        "packVersion": "0.11.0",
+        "packVersion": "0.12.0",
         "runnerId": "diffusers.pipeline"
       },
       "model": {
@@ -291,8 +291,8 @@
     "integrity": {
       "algorithm": "rsa-sha256",
       "keyId": "oryn-sprint47-development-2026",
-      "digest": "f6258a2b89b847a29522f046a0ab7e097dc66c61a08f8f80f3402712d6501357",
-      "signature": "v8wWLp3JSMprVae72ETWg8O4/+aXNKST+RmxWpRB0FMI/TBaWOZdEhFKmDu5cORSFKPZQy46iPGJiFDF29WepiqyPTmj43xaSm2/Eg1wqAmrO9xKb71o6mD/uoqiKv+pHhKQA6wC+ZrKiMOn69wyJeceOfnOK2p3Zgky8WSbP39fqQqRvnGyvYhNEOIdL3n9ZnbNeMK5lkCZK/ROX4Od7VcojkBK9JAAFst9rnuBdRfUt7fWVEgHpnBEtX9Vy8qGVyCPAzuVRSCYKHTML1AiDMy5ZeEfa6YQsTnAANL6vw89Fe6+L5mi/+SM6HiJqka2JfN0myxuv+tqT16LDesTVCoiz10VtJR3G1ZNWwE/J2OuMq6cKmgjooONsUF5Lec/9XKfKDdl9P/RhVaa3m9oNCq96n4WQqKtHqsNk8s/1+xh89EMAFg51SQfNigId9KVrKJA1DwqH2BdylwUA5IFUhLgPmK5mECPYLD/NwCJ7M5MULAjQXh+LXImnx91B62z"
+      "digest": "6b26854a41ac1d61161294a0b4e9f3a96d846d10e069dfdd1ea1f9acce4e1856",
+      "signature": "FkvQXa1CtWFiPuCuWWJeiqFJ7jCEMvWv5W0Of6zDipaE4YSSx0hmQXClTEKi5FZFX6GXZvJl6sFfuLg9hIzM3uoZnGllyisidqIkFEhA6cdGlIno1PjmfRHapGifp4D3DTmTFdL0ZVi1EE3U8pxTbjxSaxZ40WJPvgBPyICTQnQg+uVws6J/w6xsPyE4Pq6nCqVyn26FVidNRdRV+zsB0eztNqrBpWU/jKsVnHEYaX+SOABc9dWm/2/4oPK3/ARu+WE/jYVKKCmknIIxfAcvP2HS4jXdZp6MxSNz0LZ0utvTJcwWRsX6sIBJawOUIim5FyhzFT0NQaJyQ+LV9sJJnBNDljX4Hjhg9m2aIMH9wRbcKEJHs+bvHiPlIYPeYFp8gf3HioEysUqxc5bvt/OUQj9j0gem2zs5X3yAIAoyfktCRtTEnZhbWTBnsuQzQVcWz1ktGfN1eiG3s4Bo3ztkhOSP3AM7j6v98q0ykF3oNt6vY6AClSVODrfvO+Y39MpB"
     }
   },
   {
@@ -302,7 +302,7 @@
       "manifestId": "oryn.compat.segmind-vega-fp16",
       "runtime": {
         "packId": "oryn.diffusers-pytorch",
-        "packVersion": "0.11.0",
+        "packVersion": "0.12.0",
         "runnerId": "diffusers.pipeline"
       },
       "model": {
@@ -364,8 +364,8 @@
     "integrity": {
       "algorithm": "rsa-sha256",
       "keyId": "oryn-sprint47-development-2026",
-      "digest": "3bf49f372a48e3709b5852e24a3faf5f6c204edea12d9fb5a199794c6c8b798d",
-      "signature": "v+/98+n4PjiQi/jXHhrdTOzL3MnCpjeDWgd9K8u+OONxLSLQLPa3kZjzG2UhJRfHzdbGrgUorbw2AoHVsLsWALxKd2Pk5JParSLtOSd0uGwfopHKYwiMpO/sUCmVAlLorpViWygOWNJbND5mE4fa6GaiIcIzCoIpLfMpNq4EaI4+KkiBQB28Y/Q9AUds/Odyst3M6Dr1iDboloyJ74S/yok5VptZbgOCkK1fMLJBBNp9WR+BJ/sBRNtAYC01mZAtEsd38sFQEUwmZlBr2CXbVNsm+UEm1TIAEA5Kc/5AypIjuc6BpYyYodxZL62Jwrq4Yd8CY6f6uv2EqXo0lKur1i0ld+0OkPn6gfFglQxTfOYSM/YEQ/xPfFQ1gP37qmQnIw4eTRHTOP0SPc9u0365kYHNyrSTjMJrNrYdKlBLhj/hoo38ql3lDNl//lMy2SRok5tQdX4VVBJW1rDlCZn46JlkF7cx8/lMEw2CgHP/SrKjPdIK2xNnJOd4eyIMOVPU"
+      "digest": "a063d60298333545004851fe20123e4b882cc67ec56e59e65c93fde8b6278e84",
+      "signature": "MNzcyaQVsNOQUqXuuQYlAxU0Er1JIMwUUvRxqLGOLg5gGl00+z23JaURJSPGfYzqXGBXo+nhtajXLEZ/rDDn92ONiyMnW8BtmZizPdgB2/MHyPCWzePjVK1sqh4La7CMdSB+Kq/veSWnWXxzKvnfQq2Znz/zDVJ9ZqGZSr0yZJf2odFCTKqplm30up+/tZRX7MwuWXTuLhsSADx5uR8643lJT23+fHVDMlETZ1QEEuvxFwEBExVBi6RyFPa5ICzKaEbV/+TVciGzb8Lat8pjD/WmCcqtrdmkaOq1v79dzw+mr7OJnqoB9633BDsePMT2DEY1y36EgIl9FmmWPzABgDuvJga+F2qPBqHTgbLKYmMfYG7n3RhNLJGL6si6Lvzuia/msW9tm0KMzoDWtJ27ZHBlfETmGU+bx0jpvR5Er+nKUkK92XbHNeFWAbHjk4G1XKTVw31MbUBZKYiUl6eGKg6FkKzdg4p3OtXu6ooELSgOz93EWkYOX/ms3nn1BH4J"
     }
   }
 ]

@@ -6,7 +6,7 @@
       "manifestId": "oryn.compat.krea-2-turbo-mflux-q4",
       "runtime": {
         "packId": "oryn.mflux-mlx",
-        "packVersion": "0.8.0",
+        "packVersion": "0.9.0",
         "runnerId": "mflux.image"
       },
       "model": {
@@ -76,8 +76,8 @@
     "integrity": {
       "algorithm": "rsa-sha256",
       "keyId": "oryn-sprint47-development-2026",
-      "digest": "ec31a9941c02e4e033bdb315be284267d855ae0819a13033de7a90d584899aad",
-      "signature": "TjcycsxKGgkIcH0+FwuSr47+vLJvF0BCpY1oVENnPDCEYZfExt9oAxL+ZwOUt6HKwE2FrFqDIZl8/O3wdjSeqSrpxkdQNiPCBRbINcZC5MQROoPY0/G4vIEOV5l2IxO4Dpa2ENI+ot6WN72xr1xaRsyzV9XfMcUkVtubvfdHoSwx6n603Kdljxbnh+aj/6jDMGDspiV+4wmSYsyBRqEHGmAEZYASEnRjyS5ivJhBmQ3n1v7SFu2wSKDRu/vwPCP6OxEpgEgYYoZ4hRAl7RQ137Flr2oiklyhOIgU2AyEEkO9BliTWoQaFm3zG84XVw/D2YrLSHUXqJwhm0RJwPDOtZ7bHahBjK86BZ8yxSQNotqdvuk++yjoAo5Y0L0RvcZyoIkGn2zVmxaywaJNxGeAH4Jbyn5ps1t5LPaPKuREL7ZEnPfy3aBYKaA4ZlqI/XFzKEssVUgH7JkCoNd49SA0iEf87OVs94sDUnOIssm58KL62Y0J6/9vFcRAsJJ6JYSs"
+      "digest": "cb7aa0945533d4d048457851920ab58e6683a137fae6a9c8edb869a51f71c94c",
+      "signature": "DLn1mNCUG8E/PlcpNTJtS/TUr4JjxwP/cZO0fiuzH3TUcozmEuliHQkyqL0ua3j887AisshBC7Dsjr2YkAokH+SzmcPQffd1ZdzODBZOvm2adhpWOyad73lMYeZZTSc1epSXowXLelWIVKodMJYSsA0vH247ldUGjPs5H8BmCMwIY915NYYhK3JhwtJ4RqbXBpACc1pemHIfPSsZcb34/wUC4lEv6l2k9hsE8Cxmt12JZwHYxGINw1lvwlnMpMBiHXpmohkK1B9tbxQcK/wMkQ2gWtl22lHlyvuIzIt6gAHw1WoAUUS5WCMLyp9QKmz1Kus1PVt7/wK+kFlUDWrgWX1KC4vANQ5CLeM/1WVuPeazdy6rq191TC4hHRN312nQ2GB1Zv5crx7oj805swHHZaGi5l/uCrb2YEkFqO4LQ5oMpou+/lXPdYTwYvkvnI5msGU3raOxZYjdCB6o5NNg5SFbrO6zfI3BqVO4JXNLXZdEssjDOTxhRgliX1Y3uKAg"
     }
   }
 ]

@@ -1286,7 +1286,7 @@ def test_registry_migration_recovers_generic_diffusers_plan_and_active_pack_meta
     )
     assert migrated["runtimePlan"]["selected"]["adapter"]["id"] == ("oryn.adapter.diffusers")
     assert migrated["runtimePlan"]["selected"]["precision"] == "fp16"
-    assert migrated["runtimePack"]["packVersion"] == "0.11.0"
+    assert migrated["runtimePack"]["packVersion"] == "0.12.0"
     assert migrated["runtimePack"]["manifestDigest"] != "0" * 64
     assert migrated["generationProfile"]["profileId"] == "runtime.generic.fallback"
     assert migrated["generationProfile"]["recommended"] is False
@@ -1377,7 +1377,7 @@ def test_installed_diffusers_bitsandbytes_nf4_metadata_corrects_runtime_plan_and
     installed = store.installed_record(exact_model)
     assert installed["runtimePlan"]["selected"]["precision"] == "quantized"
     assert installed["runtimePlan"]["selected"]["quantization"] == "bitsandbytes-nf4"
-    assert installed["runtimePack"]["packVersion"] == "0.11.0"
+    assert installed["runtimePack"]["packVersion"] == "0.12.0"
     assert installed["generationProfile"]["profileId"] == "diffusers.krea2.distilled"
     assert installed["generationProfile"]["parameters"]["steps"]["default"] == 8
     guidance = installed["generationProfile"]["parameters"]["guidanceScale"]
@@ -1397,7 +1397,7 @@ def test_installed_diffusers_bitsandbytes_nf4_metadata_corrects_runtime_plan_and
     migrated = restarted.installed_record(exact_model)
     assert migrated["runtimePlan"]["selected"]["precision"] == "quantized"
     assert migrated["runtimePlan"]["selected"]["quantization"] == "bitsandbytes-nf4"
-    assert migrated["runtimePack"]["packVersion"] == "0.11.0"
+    assert migrated["runtimePack"]["packVersion"] == "0.12.0"
     assert migrated["generationProfile"]["profileId"] == "diffusers.krea2.distilled"
 
 

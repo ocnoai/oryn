@@ -15,7 +15,7 @@ from oryn_engine.model_metadata import metadata_file, preflight_safetensors
 from oryn_engine.runtime_packs.mlx_lm_worker import validate_config, validate_quantized_layers
 
 # The mlx-vlm release whose internals the MLX adapters were reviewed and tested against.
-REVIEWED_MLX_VLM = "0.7.12"
+REVIEWED_MLX_VLM = "0.8.1"
 REVIEWED_FAMILIES = frozenset({"qwen2_vl", "qwen2_5_vl", "qwen3_vl", "qwen3_5", "qwen3_5_moe"})
 
 

@@ -3,14 +3,14 @@
     "kind": "runtime-pack",
     "schemaVersion": 1,
     "packId": "oryn.mlx-audio",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "publisher": "oryn.first-party",
     "abi": "1",
     "runtime": {
       "kind": "python",
       "entrypoint": "oryn_engine.runtime_packs.mlx_audio_worker"
     },
-    "dependencyClosure": "mlx-audio0.6.6-lm0.32.2-shared-mlx0.32.4-tf5.23-py312",
+    "dependencyClosure": "mlx-audio0.6.8-lm0.32.2-shared-mlx0.32.5-tf5.24.1-py312",
     "runners": [
       {
         "runnerId": "mlx-audio.shared-tasks",
@@ -36,7 +36,7 @@
   "integrity": {
     "algorithm": "rsa-sha256",
     "keyId": "oryn-sprint47-development-2026",
-    "digest": "2000407ece18b9d30626372bc45a054b24b3a94face7ea542f89db9a41cef04d",
-    "signature": "hrzYp1LNv5DkBwcEHNNf2UEznPB4NelEa3RJpYu9P58bR6rzNjFDTZfsyQKRD0PJhdbmasEMkz5qGPAgoI6yz7CsZBJeKjaJk9LflS0AbJf75M8omF2n9y8W2tsawlUZYa6tiz3K67BSACPhVo/bHP3WtOgMqmyLjcuhGsRupL2BQay76cxBkewRscwIacoZ9zxsRYDlh0kKjYLHZxrR4BXd2q3w/abZtzRm7RPqV/xXniTrYkyE6tpjvJaT6tLvIh3lgqdY9GRxhxsaoKIk7rOZxlhyCIlraARLAdc6rLG816S9AZ3GSIvcmTGysbZ1N8QbIQ0zByZaY2Eh6et0019BbqL9zp4zJoipuki1jQ7DCkwqfz8lCb39llLnMwuCB3TCk2IVFjY5vMweekUrN+dZbLMk6ams1BipjlEN89J3QBeM9P+e3jLgangDCscZkvuYVL2LA4J4Xmmy0HvZFZOryW3JtYalEtBm7tx7a25wMSTiev1lf2GSu4pn+Xj7"
+    "digest": "1e0be04f63e6186857cab8d761d43acce6205f5ab37d1b55319bd804013811a2",
+    "signature": "LTsbLkHclo+1N5V7fSacSkw5yPIUsIjPpEe9yuEwBfBPse8XKIjQZZ7vLiv9aJ8Zaojmp74TMNQlUnuUbUjkSzGtvq4JLW84Z6RY3P0CG5tO6CABcwDY2QKUwj5T02Azl25LFyR5SB5bAcu/Vie5xuzIJyQ7fzKinoX08BqgP/PyApNzRRHSlxs1GrIUNB8L9+ePiBmuWJXibsfHDNkplrowfP46eiAg8OnXM+ql1ZATGcJJbivbgv4Ypu6Pq8WVHVNJuoD/OTk69qhU+0xkkijqS7IWpdXP2HCpKqlSkx1iNx/mudxG+XohEugw8f3xNYo+9vcQyFW61imwWL11Yd6Nq5t66fdA0Yr6SFNOAReL02yr2LR7sb0VSGEJTwgWNpKoompOZNvno5Fhlp0qFR7PnvRQuc0X8Cy+g8qZO8vxTejnnrIXWr/mnp8PnD7utob6qBXJmhBGCE6K5A23gVrUItSrXK4JWgneXdO9DlazOhOybmRcZe0n71AbfWVX"
   }
 }

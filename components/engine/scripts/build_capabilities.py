@@ -1198,13 +1198,20 @@ def main() -> None:
         ).hexdigest(),
     }
 
+    foundation_versions = {
+        f"oryn.runtime.{name}": json.loads((args.output / f"{name}-foundation.json").read_text())[
+            "payload"
+        ]["version"]
+        for name in ("pytorch", "mlx")
+    }
+
     def source(identifier, foundation, capabilities, digest):
         return {
             "schemaVersion": "oryn-capability-source/1",
             "provider": {"id": identifier, "version": "1.0.0", "generatorDigest": generator_digest},
             "foundation": {
                 "id": foundation,
-                "version": "1.3.0" if foundation == "oryn.runtime.pytorch" else "1.0.0",
+                "version": foundation_versions.get(foundation, "1.0.0"),
                 "digest": digest,
             },
             "capabilities": capabilities,
@@ -1738,10 +1745,6 @@ def main() -> None:
             ),
         ),
     ]
-    # The signed capability source names the active immutable foundation metadata revision.
-    sources[1]["foundation"]["version"] = json.loads(
-        (args.output / "mlx-foundation.json").read_text()
-    )["payload"]["version"]
     sources.append(
         source("oryn.source.diffusers", "oryn.runtime.pytorch", diffusers_entries, diffusion_digest)
     )

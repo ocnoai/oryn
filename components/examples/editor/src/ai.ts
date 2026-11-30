@@ -150,7 +150,9 @@ export class LocalAIService {
   private readonly client: LocalAIClient;
   private readonly operations = new Set<Operation>();
 
-  constructor(client: LocalAIClient = createLocalAIClient()) {
+  constructor(
+    client: LocalAIClient = createLocalAIClient({ showOrynBrowserAlert: true }),
+  ) {
     this.client = client;
   }
 

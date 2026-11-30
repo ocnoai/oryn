@@ -1,7 +1,7 @@
 {
   "name": "@ocno/oryn-browser",
   "license": "MIT",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Oryn Browser with a supervised local AI runtime",
   "author": "OCNO",
   "private": true,
@@ -51,7 +51,7 @@
     "@types/react-dom": "19.2.4",
     "@types/yauzl": "3.4.0",
     "@vitejs/plugin-react": "5.2.0",
-    "electron": "45.3.2",
+    "electron": "45.5.0",
     "electron-builder": "26.0.12",
     "electron-vite": "5.0.0",
     "jsdom": "^30.1.2",

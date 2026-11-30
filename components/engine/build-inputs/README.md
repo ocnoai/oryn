@@ -1,7 +1,7 @@
 # Native capability build inputs
 
-`llama-arch-b1b770d9.cpp` is unmodified upstream source from
-https://github.com/ggml-org/llama.cpp/blob/b1b770d90d94cad9e9ea5b993bdbc383a522fb28/src/llama-arch.cpp.
+`llama-arch-17152752.cpp` is unmodified upstream source from
+[llama.cpp 1.1.0, build b12774](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/src/llama-arch.cpp).
 Its MIT license is preserved in `LLAMA_CPP_LICENSE`.
 
 `llama-chat-policy.json` is Oryn-owned reviewed data. Its source revision and SHA-256 bind
@@ -13,8 +13,8 @@ requires header, tokenizer, sealed framing, resource, inference and cancellation
 
 IQ4_XS container validation uses GGML type 23 and a 256-value / 136-byte block,
 verified at the same pinned source revision in
-[`ggml.h`](https://github.com/ggml-org/llama.cpp/blob/b1b770d90d94cad9e9ea5b993bdbc383a522fb28/ggml/include/ggml.h)
-and [`ggml-common.h`](https://github.com/ggml-org/llama.cpp/blob/b1b770d90d94cad9e9ea5b993bdbc383a522fb28/ggml/src/ggml-common.h).
+[`ggml.h`](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/ggml/include/ggml.h)
+and [`ggml-common.h`](https://github.com/ggml-org/llama.cpp/blob/171527522610996f5f0acf12334e185156ca8f44/ggml/src/ggml-common.h).
 The bounded parser validates complete blocks and tensor extents before native loading.
 The signed policy can admit multiple sealed renderers for an architecture; the installed
 header must select exactly one. Header template text is never executed.

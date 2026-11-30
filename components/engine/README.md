@@ -16,6 +16,12 @@ negotiated inputs/results, effective profiles and model switching.
 
 See [runtime routing](docs/RUNTIME_ROUTING.md) for Mac execution choices, evidence, fallback, and image input; see [model onboarding](docs/MODEL_ONBOARDING.md) for the build and validation workflow. Generated capabilities describe static compatibility; exact checkpoints remain unverified until the required execution evidence is reviewed.
 
+The `oryn.mlx-audio` runtime pack runs speech synthesis and transcription on
+Apple Silicon through the shared MLX foundation. Its signed compatibility table
+is generated from the bundled MLX-Audio library's declared model types and
+generation methods. The Browser's Engine versions panel lists MLX-Audio
+separately from the shared MLX library.
+
 ## Develop
 
 Run `./scripts/bootstrap` from the monorepo root first. It regenerates the versioned

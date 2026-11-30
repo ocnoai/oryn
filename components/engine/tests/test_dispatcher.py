@@ -271,7 +271,7 @@ def test_signed_runtime_pack_inventory_and_cleanup_protocol(tmp_path: Path) -> N
 
     assert should_exit is False
     assert inventory["ok"] is True
-    assert inventory["result"]["catalogVersion"] == 8
+    assert inventory["result"]["catalogVersion"] == 9
     assert len(inventory["result"]["catalogDigest"]) == 64
     assert inventory["result"]["thirdPartyPublishersEnabled"] is False
     assert inventory["result"]["automaticExecutableUpdatesEnabled"] is False

@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+import specification from '../../../../../packaging/runtime-spec.json';
 import { compareVersions, EngineVersionService } from '../engine-versions/engine-version-service';
 
 const manifest = {
-  versions: { 'oryn-engine': '0.2.0', python: '3.12.13', torch: '2.14.1' },
+  versions: { 'oryn-engine': '0.2.0', python: '3.12.13', torch: '2.14.1', ctranslate2: '4.9.0' },
   artifacts: {
+    runtimeFoundations: {
+      'oryn.runtime.mlx': { versions: { mlx: '0.32.4' } },
+    },
     runtimePacks: {
       'oryn.ace-step-mlx': {
         sourceRevision: 'a'.repeat(40),
@@ -18,6 +22,9 @@ const manifest = {
         build: '11711',
         nativeBackend: 'metal',
         files: { 'libllama.0.7.0.dylib': 'hash' },
+      },
+      'oryn.mlx-audio': {
+        versions: { 'mlx-audio': '0.6.6', mlx: '0.32.4' },
       },
     },
   },
@@ -85,6 +92,57 @@ describe('engine release checks', () => {
     expect(compareVersions('1.0.0', '1.0.0.post1')).toBe(-1);
     expect(compareVersions('15.6.75.19-electron.0', '15.6.75.19')).toBe(0);
     expect(compareVersions('1.0.0rc1', '1.0.0')).toBeUndefined();
+  });
+
+  it('lists the MLX-Audio pack independently of its shared MLX foundation', async () => {
+    const { service, fetcher } = fixture({
+      info: { name: 'mlx-audio' },
+      releases: { '0.6.8': file },
+    });
+    const entries = await service.list();
+    expect(entries.find((entry) => entry.id === 'mlx')?.currentVersion).toBe('0.32.4');
+    expect(entries.find((entry) => entry.id === 'mlx-audio')).toMatchObject({
+      name: 'MLX-Audio',
+      group: 'AI engines',
+      currentVersion: '0.6.6',
+      versionOrigin: 'bundled',
+    });
+    expect(await service.check('mlx-audio')).toMatchObject({
+      latestVersion: '0.6.8',
+      status: 'update',
+    });
+    expect(fetcher.mock.calls[0]?.[0]).toBe('https://pypi.org/pypi/mlx-audio/json');
+  });
+
+  it('checks CTranslate2 against its bundled version', async () => {
+    const { service, fetcher } = fixture({
+      info: { name: 'ctranslate2' },
+      releases: { '4.9.0': file },
+    });
+    expect(await service.check('ctranslate2')).toMatchObject({
+      group: 'AI engines',
+      currentVersion: '4.9.0',
+      latestVersion: '4.9.0',
+      status: 'current',
+    });
+    expect(fetcher.mock.calls[0]?.[0]).toBe('https://pypi.org/pypi/ctranslate2/json');
+  });
+
+  it('uses runtime specification pins for MLX-Audio and CTranslate2 in a source checkout', async () => {
+    const service = new EngineVersionService({
+      packaged: false,
+      resourcesPath: '',
+      browserVersions: {},
+    });
+    const entries = await service.list();
+    expect(entries.find((entry) => entry.id === 'mlx-audio')).toMatchObject({
+      currentVersion: specification.runtimePacks['oryn.mlx-audio'].mlxAudio,
+      versionOrigin: 'pinned',
+    });
+    expect(entries.find((entry) => entry.id === 'ctranslate2')).toMatchObject({
+      currentVersion: specification.ctranslate2,
+      versionOrigin: 'pinned',
+    });
   });
 
   it('ignores prereleases, yanked and empty releases while finding the latest stable', async () => {
@@ -167,6 +225,16 @@ describe('engine release checks', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it('compares the V8 release when the Electron feed includes a build hash', async () => {
+    const { service } = fixture([
+      { version: '45.5.0', v8: '15.6.75.63-electron.46fec525e2404bf6' },
+    ]);
+    expect(await service.check('v8')).toMatchObject({
+      latestVersion: '15.6.75.63-electron.46fec525e2404bf6',
+      status: 'update',
+    });
+  });
+
   it('excludes unpublished, future and prerelease Python builds', async () => {
     const { service } = fixture([
       { name: 'Python 3.15.2', is_published: true, pre_release: false, release_date: '2026-10-25' },
@@ -207,6 +275,10 @@ describe('engine release checks', () => {
         latestVersion: 'v0.1.8',
         status,
       });
+      expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+        'https://api.github.com/repos/ACE-Music/ACE-Step-1.5/releases/latest',
+        `https://api.github.com/repos/ACE-Music/ACE-Step-1.5/compare/${'a'.repeat(40)}...v0.1.8`,
+      ]);
     },
   );
 

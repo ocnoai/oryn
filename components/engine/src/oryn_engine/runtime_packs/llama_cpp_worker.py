@@ -21,10 +21,11 @@ from oryn_engine.runtime_packs.gguf import (
 
 MAX_REQUEST_BYTES = 1024 * 1024
 MAX_OUTPUT_BYTES = 4 * 1024 * 1024
-EXPECTED_BUILD = "12359"
-EXPECTED_REVISION = "b1b770d90d94cad9e9ea5b993bdbc383a522fb28"
+PACK_VERSION = "0.6.0"
+EXPECTED_BUILD = "12774"
+EXPECTED_REVISION = "171527522610996f5f0acf12334e185156ca8f44"
 # Upstream names libraries by release version since b11xxx; the build number is above.
-LIBRARY_VERSION = "1.0.0"
+LIBRARY_VERSION = "1.1.0"
 VISION_LIBRARY = f"libmtmd.{LIBRARY_VERSION}.dylib"
 
 
@@ -49,7 +50,11 @@ def _request() -> dict[str, Any]:
         "payload",
     }:
         raise ValueError("request envelope is invalid")
-    if value["abi"] != "1" or value["packId"] != "oryn.llama-cpp" or value["version"] != "0.5.0":
+    if (
+        value["abi"] != "1"
+        or value["packId"] != "oryn.llama-cpp"
+        or value["version"] != PACK_VERSION
+    ):
         raise ValueError("request identity is invalid")
     if value["command"] not in {"probe", "generate"} or not isinstance(value["payload"], dict):
         raise ValueError("request command is invalid")
@@ -78,7 +83,7 @@ def _pack() -> tuple[Path, Path, str]:
     if (
         not isinstance(marker_value, dict)
         or marker_value.get("packId") != "oryn.llama-cpp"
-        or marker_value.get("version") != "0.5.0"
+        or marker_value.get("version") != PACK_VERSION
         or marker_value.get("sourceRevision") != EXPECTED_REVISION
         or marker_value.get("nativeBackend") not in {"metal", "cuda", "cpu"}
     ):
@@ -100,7 +105,7 @@ def _probe(executable: Path, root: Path, backend: str) -> dict[str, Any]:
     )
     if result.returncode != 0:
         raise ValueError("llama.cpp probe failed")
-    # Upstream prints "version: 1.0.0-dev (build 12359, commit b1b770d90)" since b11xxx.
+    # Upstream builds may append -dev to the displayed library version.
     match = re.search(r"version:\s+\S+\s+\(build\s+(\d+),\s+commit\s+([0-9a-f]+)\)", result.stdout)
     if (
         match is None

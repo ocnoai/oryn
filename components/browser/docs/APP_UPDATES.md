@@ -71,7 +71,7 @@ Output artifact storage has a separate [file-copy boundary](../../../docs/artifa
 
 ### Pinned dependencies
 
-The current baseline is **electron-updater 6.8.9**, whose exact dependency is **builder-util-runtime 9.7.0**, with **electron-builder 26.0.12** and **Electron 45.1.0**. Keep the updater and Electron versions exactly pinned and commit the resolved lockfile. Re-review relevant source, advisories and the network tests whenever these versions change; do not silently follow a range or the 7.x prerelease documentation.
+The current baseline is **electron-updater 6.8.9**, whose exact dependency is **builder-util-runtime 9.7.0**, with **electron-builder 26.0.12** and **Electron 45.5.0**. Keep the updater and Electron versions exactly pinned and commit the resolved lockfile. Re-review relevant source, advisories and the network tests whenever these versions change; do not silently follow a range or the 7.x prerelease documentation.
 
 The updater uses an isolated Electron network session, supports disabling its logger, and exposes a cancellation token. Its channel setter enables downgrades, and its default metadata requests and logging use a local staging identifier. See the versioned [AppUpdater source](https://github.com/electron-userland/electron-builder/blob/electron-updater@6.8.9/packages/electron-updater/src/AppUpdater.ts) and [HTTP executor](https://github.com/electron-userland/electron-builder/blob/electron-updater@6.8.9/packages/electron-updater/src/electronHttpExecutor.ts).
 

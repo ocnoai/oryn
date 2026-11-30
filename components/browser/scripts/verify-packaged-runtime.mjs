@@ -123,7 +123,7 @@ const expectedPackIds = [
   'oryn.transformers-pytorch',
 ];
 if (
-  packCatalog.version !== 8 ||
+  packCatalog.version !== 9 ||
   packCatalog.publisher !== 'oryn.first-party' ||
   !/^[a-f0-9]{64}$/u.test(packCatalog.digest ?? '') ||
   JSON.stringify(packCatalog.packs) !== JSON.stringify(expectedPackIds) ||

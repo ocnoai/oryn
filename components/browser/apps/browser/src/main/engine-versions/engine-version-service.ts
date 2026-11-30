@@ -11,10 +11,9 @@ const record = (value: unknown): RecordValue =>
 const string = (value: unknown): string | undefined =>
   typeof value === 'string' && value.length <= 160 ? value : undefined;
 
-// Only final releases (plus PyPI post releases) are comparable. Do not compare
-// prereleases, arbitrary tags, or revision hashes lexicographically.
+// Compare final releases, PyPI post releases, and the numeric version of bundled V8.
 function versionParts(value: string): number[] | undefined {
-  const match = /^v?(\d+(?:\.\d+){1,3})(?:\.post(\d+))?$/u.exec(value);
+  const match = /^v?(\d+(?:\.\d+){1,3})(?:\.post(\d+)|-electron\.[\da-f]+)?$/u.exec(value);
   if (!match) return undefined;
   const parts = match[1]!.split('.').map(Number);
   while (parts.length < 4) parts.push(0);
@@ -23,7 +22,7 @@ function versionParts(value: string): number[] | undefined {
 }
 
 export function compareVersions(current: string, latest: string): number | undefined {
-  const a = versionParts(current.replace(/-electron\.\d+$/u, ''));
+  const a = versionParts(current);
   const b = versionParts(latest);
   if (!a || !b) return undefined;
   for (let i = 0; i < a.length; i++) {
@@ -56,13 +55,15 @@ const PYPI = new Map([
   ['mlx', 'MLX'],
   ['mlx-lm', 'MLX-LM'],
   ['mlx-vlm', 'MLX-VLM'],
+  ['mlx-audio', 'MLX-Audio'],
+  ['ctranslate2', 'CTranslate2'],
   ['diffusers', 'Diffusers'],
   ['mflux', 'MFLUX'],
   ['qwen-tts', 'Qwen-TTS'],
 ]);
 const ELECTRON_URL = 'https://releases.electronjs.org/releases.json';
 const PYTHON_URL = 'https://www.python.org/api/v2/downloads/release/?is_published=true';
-const ACE_REPO = 'https://api.github.com/repos/ace-step/ACE-Step-1.5';
+const ACE_REPO = 'https://api.github.com/repos/ACE-Music/ACE-Step-1.5';
 const LLAMA_REPO = 'https://api.github.com/repos/ggml-org/llama.cpp';
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
@@ -176,6 +177,7 @@ export class EngineVersionService {
       const packs: Record<string, unknown> = {};
       const keys: Record<string, string> = {
         aceStep: 'ace-step',
+        mlxAudio: 'mlx-audio',
         mlxLm: 'mlx-lm',
         mlxVlm: 'mlx-vlm',
         qwenTts: 'qwen-tts',
@@ -246,6 +248,7 @@ export class EngineVersionService {
     const locations: Record<string, string> = {
       'mlx-lm': 'mlx-lm',
       'mlx-vlm': 'mlx-lm',
+      'mlx-audio': 'mlx-audio',
       diffusers: 'diffusers-pytorch',
       mflux: 'mflux-mlx',
       'qwen-tts': 'qwen-tts-pytorch',
@@ -262,6 +265,8 @@ export class EngineVersionService {
       let detail = '';
       if (id === 'qwen-tts')
         detail = `Separate runtime · PyTorch ${packVersion('qwen-tts-pytorch', 'torch') ?? 'unknown'} · Transformers ${packVersion('qwen-tts-pytorch', 'transformers') ?? 'unknown'}`;
+      if (id === 'mlx-audio')
+        detail = 'Speech synthesis and transcription on the shared MLX runtime.';
       if (id === 'diffusers' || id === 'mflux') detail = 'Includes Oryn compatibility changes.';
       add(id, name, 'AI engines', version, 'PyPI', detail);
     }

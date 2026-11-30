@@ -515,7 +515,7 @@ def test_isolated_worker_probe_and_repeatable_native_audio(tmp_path):
         "outputPath": None,
     }
     expected = mlx_lm_worker.generate(payload)
-    envelope = {"abi": "1", "packId": "oryn.mlx-lm", "version": "0.11.0"}
+    envelope = {"abi": "1", "packId": "oryn.mlx-lm", "version": "0.12.0"}
     for command, body in [("probe", {}), ("generate", payload), ("generate", payload)]:
         run = subprocess.run(
             [sys.executable, "-m", "oryn_engine.runtime_packs.mlx_lm_worker"],

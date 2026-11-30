@@ -1,7 +1,9 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { dismissOrynBrowserAlert } from "./sdk-fixture";
 
 async function newOpen(page: Page, title: string) {
   await page.goto("/");
+  await dismissOrynBrowserAlert(page);
   await page.getByRole("button", { name: "New document" }).click();
   await page
     .getByRole("button", { name: "Open document", exact: false })
@@ -193,6 +195,7 @@ test("block moves and delete/undo keep each idea with its own text, including af
 
   await expect(page.getByText("Saved locally", { exact: true })).toBeVisible();
   await page.reload();
+  await dismissOrynBrowserAlert(page);
   await page.getByRole("button", { name: /Stable ideas exercise/ }).click();
   await expect(firstIdea).toHaveValue("Idea belonging only to the first block");
   await expect(secondIdea).toHaveValue(

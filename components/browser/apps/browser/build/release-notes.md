@@ -1,1 +1,3 @@
+This update brings Electron 45.5.0 and newer local AI runtimes for MLX, MLX-VLM, MLX-Audio, Transformers, llama.cpp, and CTranslate2. Local AI settings now show separate version checks for MLX-Audio and CTranslate2.
+
 This update enables encrypted cookies. On the first upgrade that enables cookie encryption, Oryn preserves existing cookies through safe migration wherever possible. Only cookies that cannot safely migrate may be reset, so you may need to sign in to affected sites once. This one-time exception applies only to those cookies. All other browser data, settings, permission preferences, model weights, saved user data and generated outputs are preserved. Subsequent launches and upgrades preserve your encrypted cookies.

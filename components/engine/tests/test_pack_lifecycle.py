@@ -73,7 +73,7 @@ def test_builtin_pack_catalog_is_signed_first_party_and_matches_registered_packs
     catalog = builtin_pack_catalog()
     registry = builtin_registry()
 
-    assert catalog.catalog_version == 8
+    assert catalog.catalog_version == 9
     assert {item.pack_id for item in catalog.packs} == {item.pack_id for item in registry.packs}
     for item in catalog.packs:
         registered = registry.active_pack(item.pack_id)

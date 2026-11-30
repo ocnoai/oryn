@@ -1,10 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
+import { dismissOrynBrowserAlert } from "./sdk-fixture";
 
 async function profile(page: Page) {
   await page.locator(".profile-button").click();
 }
 async function startPrivate(page: Page) {
   await page.goto("/");
+  await dismissOrynBrowserAlert(page);
   await page
     .getByRole("button", { name: /Or start with a protected page/ })
     .click();
@@ -113,6 +115,7 @@ test("Production asset cache supports password unlock and editing offline", asyn
     .click();
   await context.setOffline(true);
   await page.reload();
+  await dismissOrynBrowserAlert(page);
   await profile(page);
   await page
     .getByLabel("Local user", { exact: true })
@@ -136,6 +139,7 @@ test("Failed persistence remains visible and Retry saves the current draft", asy
   page,
 }) => {
   await page.goto("/");
+  await dismissOrynBrowserAlert(page);
   await page
     .getByRole("button", { name: "Start a document", exact: true })
     .click();
@@ -160,6 +164,7 @@ test("Failed persistence remains visible and Retry saves the current draft", asy
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(page.getByText("Saved locally", { exact: true })).toBeVisible();
   await page.reload();
+  await dismissOrynBrowserAlert(page);
   await expect(
     page.getByRole("button", { name: /Unsaved synthetic marker/ }),
   ).toBeVisible();

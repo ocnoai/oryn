@@ -328,7 +328,7 @@ def main() -> None:
             or set(request) != {"abi", "packId", "version", "command", "payload"}
             or request["abi"] != "1"
             or request["packId"] != "oryn.mlx-lm"
-            or request["version"] != "0.11.0"
+            or request["version"] != "0.12.0"
         ):
             raise ValueError("Request identity is invalid.")
         if request["command"] == "probe":

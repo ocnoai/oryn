@@ -39,15 +39,15 @@ def test_builtin_pack_and_compatibility_manifests_are_signature_and_digest_verif
     registry = builtin_registry()
     assert [(pack.pack_id, pack.version) for pack in registry.packs] == [
         ("oryn.ace-step-mlx", "0.1.0"),
-        ("oryn.diffusers-pytorch", "0.11.0"),
+        ("oryn.diffusers-pytorch", "0.12.0"),
         ("oryn.kokoro-onnx", "0.4.0"),
-        ("oryn.llama-cpp", "0.5.0"),
-        ("oryn.mflux-mlx", "0.8.0"),
-        ("oryn.mlx-audio", "0.1.0"),
-        ("oryn.mlx-lm", "0.11.0"),
+        ("oryn.llama-cpp", "0.6.0"),
+        ("oryn.mflux-mlx", "0.9.0"),
+        ("oryn.mlx-audio", "0.2.0"),
+        ("oryn.mlx-lm", "0.12.0"),
         ("oryn.onnx-runtime", "0.6.0"),
         ("oryn.qwen-tts-pytorch", "0.1.0"),
-        ("oryn.transformers-pytorch", "0.33.0"),
+        ("oryn.transformers-pytorch", "0.34.0"),
     ]
     assert {item.manifest_id for item in registry.compatibility} == {
         "oryn.compat.ace-step-1.5",

@@ -75,6 +75,5 @@ def write_manifests(root, output):
                 },
             }
         )
-    catalog["payload"]["catalogVersion"] = 8
     entries.sort(key=lambda item: item["packId"])
     catalog_path.write_text(json.dumps(catalog, indent=2) + "\n")
