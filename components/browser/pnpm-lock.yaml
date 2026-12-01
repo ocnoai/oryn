@@ -8,6 +8,11 @@ overrides:
   '@ocno/oryn-registry@0.1.0': file:vendor/ocno-oryn-registry-0.1.0.tgz
   '@ocno/oryn-protocol@0.1.0': file:vendor/ocno-oryn-protocol-0.1.0.tgz
 
+patchedDependencies:
+  electron-updater@6.8.9:
+    hash: 12484789379aa3dcc89bad9e6aa07a5f2ca828e9f40cc9c8264e57152fbd6323
+    path: patches/electron-updater@6.8.9.patch
+
 importers:
 
   .:
@@ -47,7 +52,7 @@ importers:
         version: link:../../packages/theme
       electron-updater:
         specifier: 6.8.9
-        version: 6.8.9
+        version: 6.8.9(patch_hash=12484789379aa3dcc89bad9e6aa07a5f2ca828e9f40cc9c8264e57152fbd6323)
       htmlparser2:
         specifier: ^12.0.0
         version: 12.0.0
@@ -922,7 +927,7 @@ packages:
     version: 0.1.0
 
   '@ocno/oryn-registry@file:vendor/ocno-oryn-registry-0.1.0.tgz':
-    resolution: {integrity: sha512-f5/Km4l8mzw0MY0IVg8dZaKdq4kqvWHZTOqcMEjuljpBxNVkpHTPj1rEzqOY7AF3KUKIr+tkVYMBpmQ7FUQYNw==, tarball: file:vendor/ocno-oryn-registry-0.1.0.tgz}
+    resolution: {integrity: sha512-heD1FNXD5Y9wyGZTCq8DyQqTxI9c8HqvUqECLlqmp+WXhM0QqVRQq9uvQUD//1v6lLEzLbGRLAKj1miXdgNGHw==, tarball: file:vendor/ocno-oryn-registry-0.1.0.tgz}
     version: 0.1.0
     engines: {node: '>=22.12.0'}
 
@@ -4639,7 +4644,7 @@ snapshots:
 
   electron-to-chromium@1.5.409: {}
 
-  electron-updater@6.8.9:
+  electron-updater@6.8.9(patch_hash=12484789379aa3dcc89bad9e6aa07a5f2ca828e9f40cc9c8264e57152fbd6323):
     dependencies:
       builder-util-runtime: 9.7.0
       fs-extra: 10.1.0

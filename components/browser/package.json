@@ -17,7 +17,7 @@
     "test:packaged-runtime": "pnpm --filter @ocno/oryn-browser test:packaged-runtime",
     "test:packaged": "pnpm --filter @ocno/oryn-browser test:packaged",
     "test": "pnpm -r --if-present test && pnpm test:release",
-    "test:release": "node --test scripts/app-release-validation.test.mjs scripts/macos-security-policy.test.mjs scripts/macos-development.test.mjs scripts/macos-native-release-bindings.test.mjs scripts/macos-enclosing-signing.test.mjs scripts/macos-minimum-os.test.mjs scripts/macos-app-update-config.test.mjs",
+    "test:release": "node --test scripts/app-release-validation.test.mjs scripts/macos-security-policy.test.mjs scripts/macos-development.test.mjs scripts/macos-native-release-bindings.test.mjs scripts/macos-enclosing-signing.test.mjs scripts/macos-minimum-os.test.mjs scripts/macos-app-update-config.test.mjs scripts/electron-updater-download.test.mjs",
     "release:publish": "node scripts/publish-app-update.mjs",
     "test:e2e": "pnpm --filter @ocno/oryn-browser test:e2e",
     "security:verify": "node scripts/verify-security-hardening.mjs",
@@ -33,5 +33,10 @@
     "typescript": "5.9.3",
     "typescript-eslint": "8.67.0",
     "yaml": "2.8.1"
+  },
+  "pnpm": {
+    "patchedDependencies": {
+      "electron-updater@6.8.9": "patches/electron-updater@6.8.9.patch"
+    }
   }
 }

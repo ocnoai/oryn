@@ -1,0 +1,108 @@
+diff --git a/out/electronHttpExecutor.js b/out/electronHttpExecutor.js
+index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..14bd1346c5262e4dbaa41e6fd8602f2b43d33b1c 100644
+--- a/out/electronHttpExecutor.js
++++ b/out/electronHttpExecutor.js
+@@ -3,6 +3,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
+ exports.ElectronHttpExecutor = exports.NET_SESSION_NAME = void 0;
+ exports.getNetSession = getNetSession;
+ const builder_util_runtime_1 = require("builder-util-runtime");
++const fs_1 = require("node:fs");
++const promises_1 = require("node:stream/promises");
+ exports.NET_SESSION_NAME = "electron-updater";
+ function getNetSession() {
+     return require("electron").session.fromPartition(exports.NET_SESSION_NAME, {
+@@ -16,28 +18,73 @@ class ElectronHttpExecutor extends builder_util_runtime_1.HttpExecutor {
+         this.cachedSession = null;
+     }
+     async download(url, destination, options) {
+-        return await options.cancellationToken.createPromise((resolve, reject, onCancel) => {
+-            const requestOptions = {
+-                headers: options.headers || undefined,
+-                redirect: "manual",
+-            };
+-            (0, builder_util_runtime_1.configureRequestUrl)(url, requestOptions);
+-            (0, builder_util_runtime_1.configureRequestOptions)(requestOptions);
+-            this.doDownload(requestOptions, {
+-                destination,
+-                options,
+-                onCancel,
+-                callback: error => {
+-                    if (error == null) {
+-                        resolve(destination);
+-                    }
+-                    else {
+-                        reject(error);
+-                    }
+-                },
+-                responseHandler: null,
+-            }, 0);
++        const token = options.cancellationToken;
++        if (token.cancelled) {
++            throw new builder_util_runtime_1.CancellationError();
++        }
++        const controller = new AbortController();
++        const requestOptions = { headers: options.headers || undefined, redirect: "manual" };
++        (0, builder_util_runtime_1.configureRequestUrl)(url, requestOptions);
++        (0, builder_util_runtime_1.configureRequestOptions)(requestOptions);
++        let request;
++        let rejectResponse;
++        const responseReady = new Promise((resolve, reject) => {
++            rejectResponse = reject;
++            request = this.createRequest(requestOptions, resolve);
++            this.addErrorAndTimeoutHandlers(request, reject, requestOptions.timeout);
++            // Oryn never follows a redirect for update metadata or executable bytes.
++            request.once("redirect", () => reject(new Error("Update download was redirected")));
+         });
++        const cancel = () => {
++            controller.abort();
++            request?.abort();
++            rejectResponse(new builder_util_runtime_1.CancellationError());
++        };
++        token.onCancel(cancel);
++        let complete = false;
++        try {
++            request?.end();
++            const response = await responseReady;
++            if (response.statusCode !== 200) {
++                throw new Error(`Update download returned HTTP ${response.statusCode}`);
++            }
++            const sha2Header = (0, builder_util_runtime_1.safeGetHeader)(response, "X-Checksum-Sha2");
++            if (options.sha2 != null && sha2Header != null && sha2Header !== options.sha2) {
++                throw new Error("Update download checksum header does not match");
++            }
++            const streams = [response];
++            const length = (0, builder_util_runtime_1.safeGetHeader)(response, "content-length");
++            if (options.onProgress != null && length != null) {
++                streams.push(new builder_util_runtime_1.ProgressCallbackTransform(parseInt(length, 10), token, options.onProgress));
++            }
++            if (options.sha512 != null) {
++                const encoding = /^[0-9a-f]{128}$/i.test(options.sha512) ? "hex" : "base64";
++                streams.push(new builder_util_runtime_1.DigestTransform(options.sha512, "sha512", encoding));
++            }
++            else if (options.sha2 != null) {
++                streams.push(new builder_util_runtime_1.DigestTransform(options.sha2, "sha256", "hex"));
++            }
++            streams.push((0, fs_1.createWriteStream)(destination));
++            // Wait for the partial file and response to close before MacUpdater cleans up or retries.
++            await (0, promises_1.pipeline)(streams, { signal: controller.signal });
++            complete = true;
++            return destination;
++        }
++        catch (error) {
++            if (token.cancelled) {
++                throw new builder_util_runtime_1.CancellationError();
++            }
++            throw error;
++        }
++        finally {
++            token.removeListener("cancel", cancel);
++            if (!complete && request != null) {
++                request.abort();
++                // ClientRequest's writable close event only seals the request body.
++                // The isolated updater session drains the real network transaction.
++                await this.cachedSession.closeAllConnections();
++            }
++        }
+     }
+     createRequest(options, callback) {
+         // fix (node 7+) for making electron updater work when using AWS private buckets, check if headers contain Host property

@@ -162,7 +162,7 @@
     {
       "path": "components/browser/apps/browser/package.json",
       "bytes": 2817,
-      "sha256": "7a117abe1d3f0f27e6b8081050917075e08c077c7ed0be2135738b0bda72d22d"
+      "sha256": "91b3f41db79a2a983406d668b77d12b961fb1d23b75ceb67db5b6900fa401dd9"
     },
     {
       "path": "components/browser/apps/browser/playwright.config.ts",
@@ -696,8 +696,8 @@
     },
     {
       "path": "components/browser/apps/browser/src/main/app-updates/verified-update-archive.ts",
-      "bytes": 22796,
-      "sha256": "7e38aa4b189e8864c475714878f226733f93de4d81c3c2634e580328adc2d446"
+      "bytes": 23125,
+      "sha256": "30f4d2b405675644969d1cdf4d3e8f165a9740df5521e21ff3f61aba5e1bf1f9"
     },
     {
       "path": "components/browser/apps/browser/src/main/artifact-manager/artifact-capability-service.ts",
@@ -1461,8 +1461,8 @@
     },
     {
       "path": "components/browser/package.json",
-      "bytes": 1716,
-      "sha256": "4164cbaec236e017d5973627b8cae989770ad795131fb29bc2c0e1c9321a5c6f"
+      "bytes": 1882,
+      "sha256": "cfd65f24fbdf7f746e70431ed5862a9e0a4702c4189321bbc10e75c2d94450b2"
     },
     {
       "path": "components/browser/packages/theme/package.json",
@@ -1590,9 +1590,14 @@
       "sha256": "4b77f125024140a4501bb28b47bec0a02599319c5a11569e06fc781f552b4bc5"
     },
     {
+      "path": "components/browser/patches/electron-updater@6.8.9.patch",
+      "bytes": 5434,
+      "sha256": "12484789379aa3dcc89bad9e6aa07a5f2ca828e9f40cc9c8264e57152fbd6323"
+    },
+    {
       "path": "components/browser/pnpm-lock.yaml",
-      "bytes": 197401,
-      "sha256": "8d350f319aadeb29930bde6b425e6945b2c2e28c8018d6f530ffef833c60a477"
+      "bytes": 197725,
+      "sha256": "ad91f572e45f2ce680ff9bb8ec3922f23cf08bd776e0011976e2ce270791a37b"
     },
     {
       "path": "components/browser/pnpm-workspace.yaml",
@@ -1648,6 +1653,11 @@
       "path": "components/browser/scripts/create-macos-inspect-variant.mjs",
       "bytes": 3842,
       "sha256": "c762e3aff44a9f72e8a8ff388a8d34c125d5784e05f80382faf74e25c25e7a3a"
+    },
+    {
+      "path": "components/browser/scripts/electron-updater-download.test.mjs",
+      "bytes": 3569,
+      "sha256": "6f83eda58b32028f95ece5ed655c33b2e233597b4b68c79715dcc5e7e8e37b0f"
     },
     {
       "path": "components/browser/scripts/generate-app-icon.swift",
