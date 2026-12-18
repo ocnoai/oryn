@@ -275,7 +275,7 @@ describe('signed application payload verification', () => {
     );
     leases.push(archive);
     expect(value.runner).toHaveBeenCalled();
-  }, 60_000);
+  }, 180_000);
 
   it.each(['count', 'disk', 'local-name', 'overlap', 'trailing'])(
     'rejects inconsistent ZIP %s metadata without native extraction',

@@ -181,8 +181,8 @@
     },
     {
       "path": "components/browser/apps/browser/src/main/__tests__/app-update-payload.test.ts",
-      "bytes": 21871,
-      "sha256": "ef4899d54149fae79fcfe07d425c440cec672a61fa613b0adc2c1ed534eb9660"
+      "bytes": 21872,
+      "sha256": "3e7893e0b131cdcbb3d889b4724f158a8d31bfa186da8c9db045dfc025ebc4ba"
     },
     {
       "path": "components/browser/apps/browser/src/main/__tests__/app-update-security.test.ts",
