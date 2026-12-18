@@ -6,7 +6,14 @@ import ast
 import hashlib
 from pathlib import Path
 
-TASKS = {"tts": "text-to-speech", "stt": "automatic-speech-recognition"}
+from oryn_engine.mlx_audio_tasks import ACE_MUSIC_ARCHITECTURE, ACE_MUSIC_FILES
+
+TASKS = {
+    "tts": ("text-to-speech", "text"),
+    "stt": ("automatic-speech-recognition", "audio"),
+    "music": ("text-to-audio", "text"),
+}
+REVIEWED_MUSIC = {ACE_MUSIC_ARCHITECTURE}
 AMBIGUOUS = {"llama", "qwen3", "dense"}
 # Library category membership is not itself a public task binding. These native
 # defaults require an audio-understanding contract rather than transcription.
@@ -18,6 +25,7 @@ WITHHELD_FAMILIES = {
 # Companion data for reviewed native layouts. Graph weights may share the main
 # SafeTensors file (Soprano); separate decoder filenames must not be invented.
 FAMILY_REQUIRED_FILES = {
+    ACE_MUSIC_ARCHITECTURE: list(ACE_MUSIC_FILES),
     "fish_drama3": ["codec.safetensors", "tokenizer.json", "tokenizer_config.json"],
     "kitten_tts": ["voices.npz"],
     "soprano": ["tokenizer.json", "tokenizer_config.json"],
@@ -128,12 +136,17 @@ def _generate(root: Path, module: str, symbol: str = "Model", seen=None, *, prim
 
 def build_catalog(root: Path, version: str) -> dict:
     models = {}
-    for category, task in TASKS.items():
+    for category, (task, primary) in TASKS.items():
+        models_path = root / category / "models"
+        if category == "music" and not models_path.is_dir():
+            continue
         families = {
             path.name
-            for path in (root / category / "models").iterdir()
+            for path in models_path.iterdir()
             if path.is_dir() and not path.name.startswith("_")
         }
+        if category == "music":
+            families.intersection_update(REVIEWED_MUSIC)
         remapping = {}
         tree = ast.parse((root / category / "utils.py").read_text())
         for node in tree.body:
@@ -146,7 +159,6 @@ def build_catalog(root: Path, version: str) -> dict:
         bindings.update({name: family for name, family in remapping.items() if family in admitted})
         entries = {}
         for name, family in sorted(bindings.items()):
-            primary = "text" if category == "tts" else "audio"
             generate = _generate(root, f"{category}.models.{family}", primary=primary)
             if generate is None:
                 continue

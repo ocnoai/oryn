@@ -1,5 +1,14 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { JsonFileStore, isRecord } from './json-file-store';
 import { isFaviconDataURL } from '../favicon';
+import {
+  ORYN_NEW_TAB_URL,
+  isOrynNewTabURL,
+  readOrynNetworkErrorURL,
+} from '../../shared/browser-urls';
+import type { RecentlyClosedTab } from '../../shared/ipc';
+
+const MAX_RECENTLY_CLOSED = 25;
 
 export interface RestorableTab {
   url: string;
@@ -17,7 +26,7 @@ interface BrowserSessionData {
   version: 1;
   openTabs: RestorableTab[];
   activeIndex: number;
-  recentlyClosed: RestorableTab[];
+  recentlyClosed: Array<RestorableTab & { closureId?: string }>;
 }
 
 export class BrowserSessionStore {
@@ -36,36 +45,90 @@ export class BrowserSessionStore {
     return { openTabs, activeIndex };
   }
 
-  saveOpenTabs(openTabs: RestorableTab[], activeIndex: number): void {
+  saveOpenTabs(openTabs: RestorableTab[], activeIndex: number, restoredClosureId?: string): void {
     const data = this.store.read();
     if (
+      restoredClosureId === undefined &&
       JSON.stringify([data.openTabs, data.activeIndex]) === JSON.stringify([openTabs, activeIndex])
     )
       return;
-    this.store.write({ ...data, openTabs, activeIndex });
+    const recentlyClosed =
+      restoredClosureId === undefined
+        ? data.recentlyClosed
+        : readRecentlyClosed(data).filter((entry) => entry.closureId !== restoredClosureId);
+    this.store.write({ ...data, openTabs, activeIndex, recentlyClosed });
   }
 
   pushRecentlyClosed(tab: RestorableTab): void {
-    const closed = { ...tab };
-    delete closed.favicon;
+    const closed = toRecentlyClosed(tab, `closure_${randomUUID().replaceAll('-', '')}`);
+    if (!closed) return;
     this.store.update((data) => ({
       ...data,
-      recentlyClosed: [...data.recentlyClosed, closed].slice(-25),
+      recentlyClosed: [...readRecentlyClosed(data), closed].slice(-MAX_RECENTLY_CLOSED),
     }));
   }
 
-  popRecentlyClosed(): RestorableTab | undefined {
-    let restored: RestorableTab | undefined;
-    this.store.update((data) => {
-      restored = data.recentlyClosed.at(-1);
-      return { ...data, recentlyClosed: data.recentlyClosed.slice(0, -1) };
-    });
-    return restored;
+  clearRecentlyClosed(since?: number): void {
+    const data = this.store.read();
+    if (!data.recentlyClosed.length) return;
+    const recentlyClosed =
+      since === undefined
+        ? []
+        : readRecentlyClosed(data).filter(
+            ({ closedAt }) => !closedAt || Date.parse(closedAt) < since,
+          );
+    this.store.write({ ...data, recentlyClosed });
   }
 
-  listRecentlyClosed(): RestorableTab[] {
-    return this.store.read().recentlyClosed.reverse();
+  listRecentlyClosed(): RecentlyClosedTab[] {
+    return readRecentlyClosed(this.store.read()).reverse();
   }
+}
+
+function readRecentlyClosed(data: BrowserSessionData): RecentlyClosedTab[] {
+  return data.recentlyClosed
+    .map((tab, index) => {
+      // Include the original position so identical legacy close events receive different IDs.
+      // The next mutation persists surviving IDs before entries can shift position.
+      const closureId =
+        tab.closureId ??
+        `closure_${createHash('sha256')
+          .update(JSON.stringify([index, tab.url, tab.title, tab.closedAt]))
+          .digest('hex')}`;
+      return toRecentlyClosed(tab, closureId);
+    })
+    .filter((entry) => entry !== undefined)
+    .slice(-MAX_RECENTLY_CLOSED);
+}
+
+function toRecentlyClosed(tab: RestorableTab, closureId: string): RecentlyClosedTab | undefined {
+  const destination = readOrynNetworkErrorURL(tab.url)?.url ?? tab.url;
+  if (destination.length > 8192) return undefined;
+  let url: URL;
+  try {
+    url = new URL(destination);
+  } catch {
+    return undefined;
+  }
+  const reopenable =
+    url.protocol === 'http:' ||
+    url.protocol === 'https:' ||
+    (url.protocol === 'file:' && (!url.hostname || url.hostname === 'localhost')) ||
+    url.href === 'about:blank' ||
+    isOrynNewTabURL(url.href);
+  if (!reopenable) return undefined;
+  url.username = '';
+  url.password = '';
+  const { closedAt, workspaceId, islandId, pinned } = tab;
+  return {
+    closureId,
+    url: isOrynNewTabURL(url.href) ? ORYN_NEW_TAB_URL : url.href,
+    title: tab.title?.slice(0, 512),
+    closedAt: closedAt && Number.isFinite(Date.parse(closedAt)) ? closedAt : undefined,
+    workspaceId,
+    islandId,
+    pinned,
+  };
 }
 
 function isBrowserSessionData(value: unknown): value is BrowserSessionData {
@@ -77,7 +140,14 @@ function isBrowserSessionData(value: unknown): value is BrowserSessionData {
     Number.isInteger(value.activeIndex) &&
     typeof value.activeIndex === 'number' &&
     Array.isArray(value.recentlyClosed) &&
-    value.recentlyClosed.every(isRestorableTab)
+    value.recentlyClosed.every(
+      (tab) =>
+        isRecord(tab) &&
+        (tab.closureId === undefined ||
+          (typeof tab.closureId === 'string' &&
+            /^closure_(?:[a-f0-9]{32}|[a-f0-9]{64})$/u.test(tab.closureId))) &&
+        isRestorableTab(tab),
+    )
   );
 }
 

@@ -1,6 +1,12 @@
-import { useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
-import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from 'react';
+import type {
+  ButtonHTMLAttributes,
+  ComponentPropsWithRef,
+  CSSProperties,
+  HTMLAttributes,
+  ReactNode,
+} from 'react';
 
 import { Icon, type IconName } from './Icon';
 
@@ -17,7 +23,7 @@ export function Button({
   className,
   children,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
+}: ComponentPropsWithRef<'button'> & {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
   size?: 'sm' | 'md';
   icon?: IconName;
@@ -39,7 +45,7 @@ export function IconButton({
   variant = 'ghost',
   className,
   ...props
-}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & {
+}: Omit<ComponentPropsWithRef<'button'>, 'children'> & {
   icon: IconName;
   label: string;
   variant?: 'ghost' | 'surface';
@@ -98,11 +104,13 @@ export function SegmentedTabs<T extends string>({
   value,
   onChange,
   label,
+  initialFocus,
 }: {
   items: ReadonlyArray<{ value: T; label: string; icon?: IconName; count?: number }>;
   value: T;
   onChange: (value: T) => void;
   label: string;
+  initialFocus?: boolean;
 }) {
   return (
     <nav className="ui-segmented-tabs" aria-label={label}>
@@ -110,6 +118,7 @@ export function SegmentedTabs<T extends string>({
         <button
           key={item.value}
           aria-pressed={value === item.value}
+          data-sheet-initial-focus={initialFocus && value === item.value ? true : undefined}
           onClick={() => onChange(item.value)}
         >
           {item.icon && <Icon name={item.icon} />}
@@ -147,6 +156,7 @@ export function Sheet({
   close,
   children,
   ariaLabel,
+  interactive = true,
 }: {
   title: string;
   eyebrow?: string;
@@ -155,15 +165,46 @@ export function Sheet({
   close: () => void;
   children: ReactNode;
   ariaLabel?: string;
+  interactive?: boolean;
 }) {
   const backdropPointer = useRef<number | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const focusedTitle = useRef<string | null>(null);
+  const closeSheet = useRef(close);
+  closeSheet.current = close;
+
+  useLayoutEffect(() => {
+    if (!interactive || focusedTitle.current === title) return;
+    focusedTitle.current = title;
+    const body = bodyRef.current;
+    const firstControl = body?.querySelector<HTMLElement>(
+      '[data-sheet-initial-focus]:not(:disabled)',
+    );
+    (firstControl ?? closeRef.current)?.focus();
+  }, [interactive, title]);
+
+  useEffect(() => {
+    if (!interactive) return;
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      closeSheet.current();
+    };
+    window.addEventListener('keydown', dismissOnEscape);
+    return () => window.removeEventListener('keydown', dismissOnEscape);
+  }, [interactive]);
+
   return (
     <div
       className="ui-sheet-layer"
       data-trusted-overlay="true"
       role="presentation"
       onPointerDown={(event) => {
-        backdropPointer.current = event.target === event.currentTarget ? event.pointerId : null;
+        backdropPointer.current =
+          interactive && event.isPrimary && event.target === event.currentTarget
+            ? event.pointerId
+            : null;
       }}
       onPointerCancel={() => {
         backdropPointer.current = null;
@@ -171,17 +212,14 @@ export function Sheet({
       onPointerUp={(event) => {
         const startedOnBackdrop = backdropPointer.current === event.pointerId;
         backdropPointer.current = null;
-        if (!startedOnBackdrop || event.target !== event.currentTarget) return;
+        if (!interactive || !startedOnBackdrop || event.target !== event.currentTarget) return;
         const button = event.button === 1 ? 'middle' : event.button === 2 ? 'right' : 'left';
-        void window.browser
-          .dismissPanelAndClickPage(event.clientX, event.clientY, button)
-          .then(close);
+        void window.browser.dismissPanelAndClickPage(event.clientX, event.clientY, button);
       }}
     >
       <section
         className={classes('ui-sheet', wide && 'ui-sheet-wide')}
         role="dialog"
-        aria-modal="true"
         aria-label={ariaLabel ?? title}
       >
         <header className="ui-sheet-header">
@@ -192,9 +230,11 @@ export function Sheet({
             <span className="ui-eyebrow">{eyebrow}</span>
             <h2>{title}</h2>
           </div>
-          <IconButton icon="close" label={`Close ${title}`} onClick={close} />
+          <IconButton ref={closeRef} icon="close" label={`Close ${title}`} onClick={close} />
         </header>
-        <div className="ui-sheet-body">{children}</div>
+        <div ref={bodyRef} className="ui-sheet-body">
+          {children}
+        </div>
       </section>
     </div>
   );

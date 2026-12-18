@@ -35,6 +35,8 @@ describe('clicking the page outside a browser panel', () => {
       [{ type: 'mouseDown', x: 100, y: 100, button: 'left', clickCount: 1 }],
       [{ type: 'mouseUp', x: 100, y: 100, button: 'left', clickCount: 1 }],
     ]);
+    controller.dismissPanelAndClickPage(100, 212, 'left');
+    expect(contents.sendInputEvent).toHaveBeenCalledTimes(2);
   });
 
   it('does not click through modal dialogs or already closed panels', () => {
@@ -48,10 +50,16 @@ describe('clicking the page outside a browser panel', () => {
     }
   });
 
-  it('ignores clicks outside the website', () => {
-    const { controller, contents } = setup();
-    controller.dismissPanelAndClickPage(100, 50, 'left');
-    controller.dismissPanelAndClickPage(1000, 212, 'left');
-    expect(contents.sendInputEvent).not.toHaveBeenCalled();
+  it('dismisses outside the website without forwarding a page click', () => {
+    for (const [x, y] of [
+      [100, 50],
+      [1000, 212],
+    ] as const) {
+      const { controller, contents } = setup();
+      controller.dismissPanelAndClickPage(x, y, 'left');
+      expect(controller.trustedWebContents.send).toHaveBeenCalledWith(IPC.browserOpenPanel, null);
+      expect(contents.sendInputEvent).not.toHaveBeenCalled();
+      expect(contents.focus).not.toHaveBeenCalled();
+    }
   });
 });

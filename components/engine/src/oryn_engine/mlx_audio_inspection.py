@@ -6,6 +6,7 @@ import httpx
 
 from oryn_engine import mlx_audio_tasks
 from oryn_engine.model_inspection import inspect_descriptor
+from oryn_engine.models import ModelStoreError
 from oryn_engine.runtime_planning import RuntimeCandidate, RuntimeIdentity
 from oryn_engine.runtime_routing import canonical_digest
 
@@ -17,6 +18,8 @@ def inspect_mlx_audio(store, repository, revision, files, config, task, access, 
         return None
     reasons = []
     codec = None
+    music = binding["family"] == mlx_audio_tasks.ACE_MUSIC_ARCHITECTURE
+    component_configs = {}
     if access:
         try:
             config = store._hub.read_json(repository, revision, "config.json")
@@ -26,6 +29,21 @@ def inspect_mlx_audio(store, repository, revision, files, config, task, access, 
             if binding["family"] == "qwen3_tts" and any(f.name == codec_name for f in files):
                 codec = store._hub.read_json(repository, revision, codec_name)
                 mlx_audio_tasks.validate_qwen3_tts_codec(codec)
+            if music:
+                mlx_audio_tasks.validate_ace_music_identities(
+                    {f.name: (f.size, f.blob_id) for f in files}
+                )
+                component_configs = {
+                    name: store._hub.read_json(repository, revision, name)
+                    for name in mlx_audio_tasks.ACE_MUSIC_COMPONENT_CONFIGS
+                }
+                mlx_audio_tasks.validate_ace_music_components(component_configs)
+        except ModelStoreError as exc:
+            reasons.append(
+                "MODEL_METADATA_INVALID"
+                if exc.code == "MODEL_METADATA_INVALID"
+                else "MODEL_METADATA_UNAVAILABLE"
+            )
         except ValueError:
             reasons.append("MODEL_METADATA_INVALID")
         except (OSError, AttributeError, KeyError, httpx.HTTPError):
@@ -40,6 +58,9 @@ def inspect_mlx_audio(store, repository, revision, files, config, task, access, 
     picked = [f for f in files if f.name in layout.selected_files]
     size = sum(f.size for f in picked)
     memory = int(size * 1.35) + 1024**3
+    if music:
+        # The MLX-Audio port loads BF16 weights before quantizing the LM and encoders.
+        memory = max(memory, mlx_audio_tasks.ACE_MUSIC_ESTIMATED_MEMORY)
     hardware = store._hardware_info()
     if not hardware.unified_memory:
         reasons.append("BACKEND_UNAVAILABLE")
@@ -64,6 +85,8 @@ def inspect_mlx_audio(store, repository, revision, files, config, task, access, 
     eligibility = assessment.eligibility
     quantization = config.get("quantization", {})
     bits = quantization.get("bits") if isinstance(quantization, dict) else None
+    if music:
+        bits = 8
     contract = mlx_audio_tasks.TASK_CONTRACTS[task]
     candidate = RuntimeCandidate(
         RuntimeIdentity(
@@ -73,7 +96,7 @@ def inspect_mlx_audio(store, repository, revision, files, config, task, access, 
             adapter.version,
             "oryn.generated.mlx-audio",
             "mlx",
-            "quantized" if quantization else "native",
+            "quantized" if music or quantization else "native",
             f"int{bits}" if type(bits) is int and bits in {3, 4, 5, 6, 8} else None,
         ),
         f"huggingface:{repository}@{revision}",
@@ -99,12 +122,19 @@ def inspect_mlx_audio(store, repository, revision, files, config, task, access, 
                 "pack": pack.digest,
                 "config": config,
                 **({"codec": codec} if codec is not None else {}),
+                **({"components": component_configs} if music else {}),
                 "capabilities": store._capability_registry.digest,
             }
         ),
     )
     speech = task == "text-to-speech"
     reference = bool(binding and "ref_audio" in binding["parameters"])
+    if music:
+        capabilities = {"audioOutput": True, "lyrics": True, "deterministicSeed": True}
+    elif speech:
+        capabilities = {"speechSynthesis": True, "audioOutput": True, "referenceAudio": reference}
+    else:
+        capabilities = {"speechRecognition": True}
     profile = {
         "model": {"provider": "huggingface", "repository": repository, "revision": revision},
         "exactRevision": revision,
@@ -116,18 +146,14 @@ def inspect_mlx_audio(store, repository, revision, files, config, task, access, 
         "selectedFiles": [{"name": f.name, "sizeBytes": f.size} for f in picked],
         "technicalCapabilities": {
             "task": task,
-            "architectures": [config.get("model_type") or config.get("architecture") or "unknown"],
+            "architectures": [mlx_audio_tasks.architecture(config) or "unknown"],
             "inputModalities": ["text", "audio"]
             if speech and reference
             else ["text"]
-            if speech
+            if speech or music
             else ["audio"],
-            "outputModalities": ["audio"] if speech else ["text"],
-            "capabilities": {
-                "speechSynthesis" if speech else "speechRecognition": True,
-                **({"audioOutput": True, "referenceAudio": reference} if speech else {}),
-                "streaming": False,
-            },
+            "outputModalities": ["audio"] if speech or music else ["text"],
+            "capabilities": {**capabilities, "streaming": False},
         },
         "runner": "runtime-pack",
         "descriptorSchemaVersion": "oryn-model-descriptor/1",

@@ -17,6 +17,7 @@ extraResources:
       - artifact_io_windows.py
       - browser_import_sandbox.node
       - download_safety.node
+      - saved_passwords.node
   - from: build/security
     to: security
     filter:

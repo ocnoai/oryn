@@ -55,6 +55,56 @@ describe('Sprint 60 persisted data regressions', () => {
       'BOOKMARK_URL_UNSAFE',
     );
   });
+  it('saves bookmarkable tabs in order and leaves the graph untouched for an empty batch', () => {
+    const file = path();
+    const store = new BookmarkStore(file);
+    const unsupported = [
+      { title: 'New tab', url: 'oryn://new-tab/' },
+      { title: 'Model workspace', url: 'oryn://model/opaque' },
+      { title: 'Artifact', url: 'oryn-artifact://capability/opaque' },
+      { title: 'Remote file', url: 'file://example.test/remote.html' },
+      { title: 'Invalid address', url: 'not a url' },
+      { title: 'Oversized normalized URL', url: `https://example.test/${'é'.repeat(1400)}` },
+    ];
+    store.bookmarkTabs(unsupported);
+    expect(store.list()).toEqual([]);
+
+    store.bookmarkTabs([
+      unsupported[0]!,
+      { title: ' Page A ', url: 'HTTPS://example.test/a' },
+      ...unsupported.slice(1),
+      { title: '', url: 'file://localhost/tmp/reference.html' },
+      { title: 'X'.repeat(513), url: 'http://example.test/b' },
+    ]);
+    const persisted = new BookmarkStore(file).list();
+    const folder = persisted.find((node) => node.kind === 'folder')!;
+    expect(folder.title).toBe('Saved tabs');
+    expect(persisted.filter((node) => node.parentId === folder.bookmarkId)).toEqual([
+      expect.objectContaining({
+        title: 'Page A',
+        url: 'https://example.test/a',
+        order: 0,
+        favorite: false,
+      }),
+      expect.objectContaining({
+        title: 'file:///tmp/reference.html',
+        url: 'file:///tmp/reference.html',
+        order: 1,
+        favorite: false,
+      }),
+      expect.objectContaining({
+        title: 'X'.repeat(512),
+        url: 'http://example.test/b',
+        order: 2,
+        favorite: false,
+      }),
+    ]);
+    expect(persisted).toHaveLength(4);
+    expect(() =>
+      store.bookmarkTabs([{ title: 'Page', url: 'https://example.test/' }], 'X'.repeat(513)),
+    ).toThrow('BOOKMARK_TITLE_REQUIRED');
+    expect(store.list()).toEqual(persisted);
+  });
   it('quarantines a persisted cyclic graph instead of looping during a later operation', () => {
     const file = path();
     const store = new BookmarkStore(file);

@@ -127,11 +127,23 @@ def profile_for_execution(
     constraints, defaults, unsupported, channels, limits = {}, {}, [], [], {}
     pack = runtime.get("packId", "oryn.transformers-pytorch")
     if pack == "oryn.mlx-audio":
-        from oryn_engine.mlx_audio_tasks import capability
+        from oryn_engine.mlx_audio_tasks import ACE_MUSIC_MAX_LYRICS, capability
 
         audio = capability(config, task)
         if audio is None:
             return None
+        if contract_id == "text-to-music-v1" and audio["category"] == "music":
+            return make_profile(
+                contract_id,
+                constraints={"lyrics": {"maxLength": ACE_MUSIC_MAX_LYRICS}},
+                features={
+                    "audioOutput": "supported",
+                    "lyrics": "supported",
+                    "deterministicSeed": "supported",
+                },
+                input_modalities=["text"],
+                output_modalities=["audio"],
+            )
         parameters = set(audio["parameters"])
         if contract_id == "speech-synthesis-v1":
             reference = "ref_audio" in parameters

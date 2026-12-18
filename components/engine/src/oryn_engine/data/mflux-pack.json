@@ -3,14 +3,14 @@
     "kind": "runtime-pack",
     "schemaVersion": 1,
     "packId": "oryn.mflux-mlx",
-    "version": "0.9.0",
+    "version": "0.10.0",
     "publisher": "oryn.first-party",
     "abi": "1",
     "runtime": {
       "kind": "python",
       "entrypoint": "oryn_mflux_provider.worker"
     },
-    "dependencyClosure": "mflux0.24-8a7fd0a4-provider7-mlx0.32.5-tf5.24.1-py312",
+    "dependencyClosure": "mflux0.24-8a7fd0a4-provider7-mlx0.32.5-tf5.24.1-hub1.33.0-torch2.15-py312",
     "runners": [
       {
         "runnerId": "mflux.image",
@@ -49,7 +49,7 @@
   "integrity": {
     "algorithm": "rsa-sha256",
     "keyId": "oryn-sprint47-development-2026",
-    "digest": "00c2f0817e2b02548dd2381f7f89977518fbf982bdee511ca73f16b1ac2aa7ee",
-    "signature": "GV0MHBmFlHtDnYYdYUkV99ulkw1cPzW84aBLGSUP1ZVz+gRxyT4RFOTV+t4RssGbzbWkOSUB38D3Pea7HpW/Whn3Au/HtmfdYDpsXYilnmouJLNKXsjLvqPk2tg8xdtHfnbbYRF15wDN3KT43RRV/yb6i3778ZBIt0IWKGzF95v8q6e2z2/37FzTYEa49ovOzT5c387GSIERlxZ5nL0CQnKpI7PbpSNfX8Xn1dCUpk100hDOllwYbM1zYXtPpxtupD5dGYbxHDxlrQbqMVU0NYMTQ4ApjQquzsD1Wju+vefUfCmgYceen/6J9YcA/n9RJPPE3g0p3ruYmPYYDLp81ZB6/l3PrRlSqNAiKC/xYym1GDLCrfvXU9DXmKCCBau1HkDP/+x7nWDuZkM3gsXv/pzfSxn5o/3YDKh2BicxjqikH+rKgjBpVT8p/tIdhxAj+gxGfsuOtLQwtDQSJRqdVamfBC/XNWaFY7+4a2JgiWMrfyc7cld/mKfOIFxpy1JT"
+    "digest": "0cb689dfa3c0f7f551b146b510f7ed12f7e95f73210bdf25c43d326ecf66095f",
+    "signature": "lXE8Djt479t5eYJDo4u3lfwc0FTE4IkcewwM0FSC38D08bfOiVaBCz4fIL9Qt5+Bipvu6kalXmAkvFzfNgl/L+APgKmDCwvhht/yVpLvR2og5TpDtDcl9rxHoiYCL8IeBHPMWjN6n7bWf6ih7braP57sSsah7IHgizaGMNZxoU9u1pxvayMLdEybbXhhx3ojAFvgg/WidNHhBeSAP8tNFFl8yt6nGWo+TTbIliW8VpxZw8veI6kB0hy37yxJDG/SZBp5OpDziuIEBacg6XzsTiq2LVE52AaV0iXs+FpUyt+AwoxoBh9/D2k6qRpGpWpjB0WtKibzJukW4IGlMs5LC1SnFRz5NDCQa+kFoIX2kyd8ooCtL89phywonN/Z3A7dIQ257xJFqJxijG8pDvKX/HuKfyEOyLxv8C7TA8G/kKHzGMAv+HH50FfgLZtgdymBrE6J25zbEI86r856uo5NuC2G2E5D5leyV9qtC0bT7sOiib9dxQp5jYlBGCCydGL4"
   }
 }

@@ -28,9 +28,10 @@ export class PermissionPromptCoordinator extends EventEmitter {
     result: ModelResolutionResult,
     signal?: AbortSignal,
     choiceRequested?: () => void,
+    lockedModel = false,
   ): Promise<LocalAIPermissionPromptResponse> {
     const promptId = `permission_${randomUUID().replaceAll('-', '')}`;
-    const prompt = toPrompt(promptId, origin, role, result);
+    const prompt = { ...toPrompt(promptId, origin, role, result), ...(lockedModel ? { lockedModel } : {}) };
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
         reject(new Error('REQUEST_ABORTED'));
@@ -88,7 +89,7 @@ export class PermissionPromptCoordinator extends EventEmitter {
   }
 }
 
-function toPrompt(
+export function toPrompt(
   promptId: string,
   origin: string,
   role: string,

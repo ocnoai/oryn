@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 const rendererRoot = join(import.meta.dirname, '../../renderer/src');
 const chrome = readFileSync(join(rendererRoot, 'BrowserChrome.tsx'), 'utf8');
+const tabDrag = readFileSync(join(rendererRoot, 'tab-drag.ts'), 'utf8');
 const browserWindow = readFileSync(join(import.meta.dirname, '../browser-window.ts'), 'utf8');
 const ipcHandlers = readFileSync(join(import.meta.dirname, '../ipc-handlers.ts'), 'utf8');
 const componentStyles = readFileSync(join(rendererRoot, 'styles.css'), 'utf8');
@@ -119,22 +120,19 @@ describe('trusted UI accessibility and theme contract', () => {
   });
 
   it('supports dragging an unpinned tab into an existing tab island', () => {
-    expect(chrome).toContain("closest<HTMLElement>('[data-island-id]')");
-    expect(chrome).toContain('onPointerMove={moveDrag}');
-    expect(chrome).toContain('onPointerUp={finishDrag}');
-    expect(chrome).toContain("type: 'tab-move-island'");
-    expect(chrome).toContain(
-      "updateBrowserExperience({ type: 'tab-move-island', tabId: drag.tabId })",
-    );
+    expect(tabDrag).toContain("closest<HTMLElement>('[data-island-id]')");
+    expect(tabDrag).toContain("addEventListener('pointermove', move");
+    expect(tabDrag).toContain("addEventListener('pointerup', finish");
+    expect(tabDrag).toContain('islandId: slot.islandId');
     expect(componentStyles).toContain('.tab-island.drag-over');
-    expect(componentStyles).toContain('.tab-strip.ungroup-drop-active');
+    expect(componentStyles).toContain('.tab-drop-slot');
   });
 
   it('keeps primary-click tab activation reliable while a popover or drag tracker is active', () => {
-    expect(chrome).toContain('activateTab(drag.tabId);');
+    expect(tabDrag).toContain('activate(drag.tabId);');
     expect(chrome).toContain('setWorkspaceMenuOpen(false);');
     expect(chrome).toContain('setTabMenu(null);');
-    expect(chrome).toContain('onClick={() => activateTab(tab.tabId)}');
+    expect(chrome).toContain('onClick={() => tabDrag.activate(tab.tabId)}');
     expect(componentStyles).toMatch(
       /\.popover-dismiss-layer\s*\{[^}]*top: calc\(var\(--browser-tab-height\) \+ var\(--space-2\)\);/su,
     );

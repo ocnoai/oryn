@@ -169,6 +169,11 @@ test.beforeAll(async () => {
       response.end('<title>Linked fixture</title><h1>Link destination loaded</h1>');
       return;
     }
+    if (request.url === '/s67-loading') {
+      response.setHeader('Content-Type', 'text/html');
+      response.write('<title>Loading fixture</title><p>The response is still open.</p>');
+      return;
+    }
     if (request.url === '/posted') {
       let body = '';
       request.on('data', (chunk) => {
@@ -228,13 +233,45 @@ test.afterAll(async () => {
   await new Promise<void>((resolve) => tlsServer.close(() => resolve()));
   await rm(tlsDirectory, { recursive: true, force: true });
 });
-test.beforeEach(async () => {
+test.beforeEach(async ({}, info) => {
   profile = await mkdtemp(join(tmpdir(), 'oryn-s60-ui-'));
   await mkdir(join(profile, 'browser-core'), { recursive: true });
   await writeFile(
     join(profile, 'browser-core/appearance.json'),
     JSON.stringify({ version: 1, theme: 'light', density: 'default', onboardingComplete: true }),
   );
+  if (info.title.startsWith('S67-04')) {
+    await writeFile(
+      join(profile, 'browser-core/experience.json'),
+      JSON.stringify({
+        version: 1,
+        activeWorkspaceId: 'workspace_default',
+        workspaces: [
+          { workspaceId: 'workspace_default', name: 'Main', accent: '#8b8cff', order: 0 },
+        ],
+        islands: [],
+        autoGroupOpenerTabs: true,
+        sidebar: {
+          visible: true,
+          width: 52,
+          panelWidth: 390,
+          panelMode: 'pinned',
+          activeAppId: null,
+          apps: [
+            {
+              appId: 'fixture',
+              name: 'Fixture sidebar',
+              url: `${base}/panel`,
+              allowedHosts: ['127.0.0.1'],
+              enabled: true,
+              order: 0,
+              muted: false,
+            },
+          ],
+        },
+      }),
+    );
+  }
   const env = {
     ...process.env,
     ORYN_PROFILE_ROOT: profile,
@@ -353,6 +390,385 @@ async function restartDisposableApplication() {
     .find((candidate) => /index\.html$/.test(candidate.url()))!;
   await expect(chrome.getByLabel('Browser controls')).toBeVisible();
 }
+
+test('S67 restores selected duplicate closures and reopens five more after restart', async () => {
+  const paths = ['same', 'same', 'history', 'mouse', 'one', 'two', 'three', 'four', 'five'];
+  for (const path of paths) {
+    const url = `${base}/fixture?recent=${path}`;
+    const tabId = await chrome.evaluate((destination) => window.browser.newTab(destination), url);
+    const liveTab = () =>
+      chrome.evaluate(
+        async (id) => (await window.browser.getState()).tabs.find((tab) => tab.tabId === id),
+        tabId,
+      );
+    await expect
+      .poll(liveTab)
+      .toMatchObject({ url, title: 'Reliability fixture', isLoading: false });
+    if (path === 'mouse') {
+      await expect
+        .poll(() =>
+          application
+            .context()
+            .pages()
+            .some((page) => page.url() === url),
+        )
+        .toBe(true);
+      const fixture = application
+        .context()
+        .pages()
+        .find((page) => page.url() === url)!;
+      await expect(fixture.getByRole('heading', { name: 'Browser fixture' })).toBeVisible();
+      await fixture.evaluate(() => {
+        document.title = 'Search this closed title';
+      });
+      await expect.poll(liveTab).toMatchObject({ title: 'Search this closed title' });
+    }
+    await chrome.evaluate((id) => window.browser.closeTab(id), tabId);
+  }
+  const closures = () =>
+    chrome.evaluate(async () => (await window.browser.getState()).experience.recentlyClosed);
+  const activeURL = () =>
+    chrome.evaluate(async () => {
+      const state = await window.browser.getState();
+      return state.tabs.find((tab) => tab.tabId === state.activeTabId)?.url;
+    });
+  const original = await closures();
+  expect(original.map(({ url }) => url)).toEqual(
+    [...paths].reverse().map((path) => `${base}/fixture?recent=${path}`),
+  );
+  await restartDisposableApplication();
+  expect(await closures()).toEqual(original);
+
+  const searchButton = chrome.getByRole('button', { name: 'Search tabs', exact: true });
+  const search = chrome.getByRole('combobox', { name: 'Search tabs', exact: true });
+  await searchButton.click();
+  await expect(search).toBeFocused();
+  await search.press('Tab');
+  await expect(search).toBeFocused();
+  await search.fill('no matching fixture');
+  await expect(chrome.getByText('No matching tabs', { exact: true })).toBeVisible();
+  await search.press('Escape');
+  await expect(searchButton).toBeFocused();
+
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+  const pressBrowserShortcut = (page: Page, keyCode: 'A' | 'T' | 'Escape') =>
+    application.evaluate(
+      ({ webContents }, { url, key, primary }) => {
+        const contents = webContents
+          .getAllWebContents()
+          .find((candidate) => candidate.getURL() === url)!;
+        contents.focus();
+        const modifiers =
+          key === 'Escape' ? [] : ([primary === 'Meta' ? 'meta' : 'control', 'shift'] as const);
+        contents.sendInputEvent({ type: 'keyDown', keyCode: key, modifiers: [...modifiers] });
+        contents.sendInputEvent({ type: 'keyUp', keyCode: key, modifiers: [...modifiers] });
+      },
+      { url: page.url(), key: keyCode, primary: modifier },
+    );
+  const page = await fixturePage();
+  await page.getByLabel('Draft').click();
+  await pressBrowserShortcut(page, 'A');
+  await expect(search).toBeFocused();
+  await application.evaluate(({ webContents }, url) => {
+    const contents = webContents
+      .getAllWebContents()
+      .find((candidate) => candidate.getURL() === url)!;
+    const focus = contents.focus.bind(contents);
+    const state = globalThis as typeof globalThis & { restoredTabSearchFocus: boolean };
+    state.restoredTabSearchFocus = false;
+    contents.focus = () => {
+      focus();
+      state.restoredTabSearchFocus = true;
+    };
+  }, page.url());
+  await pressBrowserShortcut(chrome, 'Escape');
+  await expect(search).toHaveCount(0);
+  await expect
+    .poll(() =>
+      application.evaluate(
+        () =>
+          (globalThis as typeof globalThis & { restoredTabSearchFocus: boolean })
+            .restoredTabSearchFocus,
+      ),
+    )
+    .toBe(true);
+
+  await searchButton.click();
+  await search.fill('recent=same');
+  const closed = chrome.getByRole('group', { name: 'Recently Closed' }).getByRole('option');
+  await expect(closed).toHaveCount(2);
+  await expect(closed.nth(0)).toHaveAttribute('aria-selected', 'true');
+  await search.press('ArrowDown');
+  await expect(closed.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await search.press('ArrowUp');
+  await expect(closed.nth(0)).toHaveAttribute('aria-selected', 'true');
+  await search.press('ArrowDown');
+  await expect(search).toHaveAttribute(
+    'aria-activedescendant',
+    (await closed.nth(1).getAttribute('id'))!,
+  );
+  await search.press('Enter');
+  await expect(search).toHaveCount(0);
+  await expect.poll(closures).toHaveLength(8);
+  expect((await closures()).map((entry) => entry.closureId)).toContain(original.at(-2)?.closureId);
+  expect((await closures()).map((entry) => entry.closureId)).not.toContain(
+    original.at(-1)?.closureId,
+  );
+
+  await searchButton.click();
+  await search.fill('search this closed title');
+  await expect(closed).toHaveCount(1);
+  await closed.click();
+  await expect.poll(activeURL).toBe(`${base}/fixture?recent=mouse`);
+  await expect(search).toHaveCount(0);
+
+  await chrome.getByRole('button', { name: 'Browser menu', exact: true }).click();
+  await chrome.getByRole('menuitem', { name: 'History', exact: true }).click();
+  const history = chrome.getByRole('dialog', { name: 'Browsing History' });
+  const recent = history.getByRole('region', { name: 'Recently Closed' });
+  await recent.getByRole('button', { name: /recent=history/u }).click();
+  await expect.poll(activeURL).toBe(`${base}/fixture?recent=history`);
+  await expect(recent.getByRole('button', { name: /recent=history/u })).toHaveCount(0);
+  await chrome.keyboard.press('Escape');
+  await expect(history).toHaveCount(0);
+
+  for (const name of ['five', 'four', 'three', 'two', 'one']) {
+    await pressBrowserShortcut(chrome, 'T');
+    await expect
+      .poll(activeURL, { message: `Reopen closed fixture ${name}` })
+      .toBe(`${base}/fixture?recent=${name}`);
+  }
+  const remaining = await closures();
+  expect(remaining.map((entry) => entry.closureId)).toEqual([original.at(-2)?.closureId]);
+  await chrome.getByRole('button', { name: 'Browser menu', exact: true }).click();
+  const reopen = chrome.getByRole('menuitem', { name: /Reopen closed tab/u });
+  await expect(reopen).toHaveAttribute('aria-keyshortcuts', `${modifier}+Shift+T`);
+  await reopen.click();
+  await expect.poll(closures).toEqual([]);
+
+  await searchButton.click();
+  await search.fill('recent=five');
+  await expect(chrome.getByRole('group', { name: 'Open tabs' }).getByRole('option')).toHaveCount(1);
+  await search.press('Enter');
+  await expect.poll(activeURL).toBe(`${base}/fixture?recent=five`);
+
+  const loadingTab = await chrome.evaluate(
+    (url) => window.browser.newTab(url),
+    `${base}/s67-loading`,
+  );
+  const isPageLoading = () =>
+    chrome.evaluate(
+      async (id) =>
+        (await window.browser.getState()).tabs.find((tab) => tab.tabId === id)?.isLoading,
+      loadingTab,
+    );
+  await expect.poll(isPageLoading).toBe(true);
+  await searchButton.click();
+  await expect(search).toBeFocused();
+  await pressBrowserShortcut(chrome, 'Escape');
+  await expect(search).toHaveCount(0);
+  expect(await isPageLoading()).toBe(true);
+});
+
+test('tab context menu exposes the reopen shortcut and restores a tab closed by keyboard', async () => {
+  const reopen = chrome.getByRole('menu').getByRole('menuitem', { name: /Reopen closed tab/u });
+  const initial = chrome.getByRole('tab', { name: 'Reliability fixture' });
+  await initial.click({ button: 'right' });
+  await expect(reopen).toBeDisabled();
+  await chrome.keyboard.press('Escape');
+
+  const url = `${base}/linked`;
+  await chrome.evaluate((destination) => window.browser.newTab(destination), url);
+  const linked = chrome.getByRole('tab', { name: 'Linked fixture' });
+  await expect(linked).toBeVisible();
+  const modifier = process.platform === 'darwin' ? 'meta' : 'control';
+  await application.evaluate(
+    ({ webContents }, { url, modifier, successorURL }) => {
+      const all = webContents.getAllWebContents();
+      const successor = all.find((candidate) => candidate.getURL() === successorURL)!;
+      const focus = successor.focus.bind(successor);
+      const state = globalThis as typeof globalThis & { focusedAfterClose: boolean };
+      state.focusedAfterClose = false;
+      successor.focus = () => {
+        focus();
+        state.focusedAfterClose = true;
+      };
+      const contents = all.find((candidate) => candidate.getURL() === url)!;
+      contents.focus();
+      contents.sendInputEvent({ type: 'keyDown', keyCode: 'W', modifiers: [modifier] });
+      contents.sendInputEvent({ type: 'keyUp', keyCode: 'W', modifiers: [modifier] });
+    },
+    { url, modifier, successorURL: `${base}/fixture` },
+  );
+  await expect(linked).toHaveCount(0);
+  await expect
+    .poll(() =>
+      application.evaluate(
+        () => (globalThis as typeof globalThis & { focusedAfterClose: boolean }).focusedAfterClose,
+      ),
+    )
+    .toBe(true);
+
+  await initial.click({ button: 'right' });
+  await expect(reopen).toBeEnabled();
+  await expect(reopen).toHaveAttribute(
+    'aria-keyshortcuts',
+    `${modifier === 'meta' ? 'Meta' : 'Control'}+Shift+T`,
+  );
+  await reopen.click();
+  await expect(linked).toBeVisible();
+  await initial.click({ button: 'right' });
+  await expect(reopen).toBeDisabled();
+});
+
+test('empty tab bar context menu reopens a closed tab and opens a new tab', async () => {
+  const bar = chrome.getByRole('group', { name: 'Tab bar', exact: true });
+  const stripMenu = chrome.getByRole('menu', { name: 'Tab bar', exact: true });
+  const reopen = stripMenu.getByRole('menuitem', { name: /Reopen closed tab/u });
+  const newTab = stripMenu.getByRole('menuitem', { name: /New tab/u });
+  const initial = chrome.getByRole('tab', { name: 'Reliability fixture' });
+  const closures = () =>
+    chrome.evaluate(async () => (await window.browser.getState()).experience.recentlyClosed);
+  const rightClickEmptyBar = async () => {
+    const position = await chrome.locator('.tab-row').evaluate((row) => {
+      const bounds = row.getBoundingClientRect();
+      const left = row.querySelector('.tab-row-actions')!.getBoundingClientRect().right;
+      const right = row.querySelector('.engine-status')!.getBoundingClientRect().left;
+      const x = (left + right) / 2;
+      const y = bounds.top + bounds.height / 2;
+      if (right <= left || document.elementFromPoint(x, y) !== row)
+        throw new Error(
+          'The fixture has no blank tab-bar space between the tab actions and status.',
+        );
+      return { x: x - bounds.left, y: y - bounds.top };
+    });
+    await chrome.locator('.tab-row').click({ button: 'right', position });
+  };
+
+  await rightClickEmptyBar();
+  await expect(stripMenu).toBeVisible();
+  await expect(reopen).toBeDisabled();
+  await expect(newTab).toBeEnabled();
+  await chrome.keyboard.press('Escape');
+  await expect(stripMenu).toHaveCount(0);
+
+  await bar.focus();
+  await bar.press('Shift+F10');
+  await expect(stripMenu).toBeVisible();
+  await expect(newTab).toBeFocused();
+  await chrome.keyboard.press('ArrowDown');
+  await expect(stripMenu.getByRole('menuitem', { name: /Bookmark all tabs/u })).toBeFocused();
+  await chrome.keyboard.press('Escape');
+  await expect(stripMenu).toHaveCount(0);
+  await expect(bar).toBeFocused();
+
+  await initial.click({ button: 'right' });
+  await expect(
+    chrome.locator('.tab-context-menu').getByRole('button', { name: 'Pin tab' }),
+  ).toBeVisible();
+  await expect(stripMenu).toHaveCount(0);
+  await chrome.keyboard.press('Escape');
+
+  const url = `${base}/linked`;
+  const tabId = await chrome.evaluate((destination) => window.browser.newTab(destination), url);
+  const linked = chrome.getByRole('tab', { name: 'Linked fixture' });
+  await expect(linked).toBeVisible();
+  await chrome.evaluate((id) => window.browser.closeTab(id), tabId);
+  await expect(linked).toHaveCount(0);
+  expect((await closures()).map((entry) => entry.url)).toEqual([url]);
+
+  await rightClickEmptyBar();
+  await expect(reopen).toBeEnabled();
+  await reopen.click();
+  await expect(stripMenu).toHaveCount(0);
+  await expect(linked).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(closures).toEqual([]);
+
+  await rightClickEmptyBar();
+  await expect(reopen).toBeDisabled();
+  await newTab.click();
+  await expect(stripMenu).toHaveCount(0);
+  await expect(chrome.getByRole('tab', { name: 'New tab', exact: true })).toBeVisible();
+
+  await rightClickEmptyBar();
+  await stripMenu.getByRole('menuitem', { name: /Bookmark all tabs/u }).click();
+  const bookmarkDialog = chrome.getByRole('dialog', { name: 'Bookmark all tabs', exact: true });
+  await bookmarkDialog.getByRole('textbox').fill('Saved from the tab bar');
+  await bookmarkDialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(() =>
+      chrome.evaluate(async () => {
+        const { bookmarks } = await window.browser.getBrowserData();
+        const folder = bookmarks.find((item) => item.title === 'Saved from the tab bar');
+        return bookmarks.flatMap((item) =>
+          folder && item.kind === 'bookmark' && item.parentId === folder.bookmarkId
+            ? [item.url]
+            : [],
+        );
+      }),
+    )
+    .toEqual([`${base}/fixture`, url]);
+
+  await rightClickEmptyBar();
+  await stripMenu.getByRole('menuitem', { name: /Search tabs/u }).click();
+  const search = chrome.getByRole('dialog', { name: 'Search tabs', exact: true });
+  await expect(search).toBeVisible();
+  await chrome.keyboard.press('Escape');
+  await expect(search).toHaveCount(0);
+
+  await rightClickEmptyBar();
+  await stripMenu.getByRole('menuitem', { name: 'Local AI resources' }).click();
+  await expect(chrome.getByRole('region', { name: 'Local AI resources' })).toBeVisible();
+});
+
+test('S67 clearing browsing history removes ordinary closures and leaves private closures isolated', async () => {
+  const chromePages = () =>
+    application
+      .context()
+      .pages()
+      .filter((page) => /index\.html$/.test(page.url()));
+  const createWindow = async (privateMode: boolean) => {
+    const previous = new Set(chromePages());
+    await chrome.evaluate(
+      (isPrivate) => (isPrivate ? window.browser.newPrivateWindow() : window.browser.newWindow()),
+      privateMode,
+    );
+    await expect.poll(() => chromePages().length).toBe(previous.size + 1);
+    return chromePages().find((page) => !previous.has(page))!;
+  };
+  const second = await createWindow(false);
+  const privateWindow = await createWindow(true);
+  const url = `${base}/fixture?recent=shared-clear`;
+  const closeFixture = (owner: Page) =>
+    owner.evaluate(async (destination) => {
+      await window.browser.closeTab(await window.browser.newTab(destination));
+    }, url);
+  const closedURLs = (owner: Page) =>
+    owner.evaluate(async () =>
+      (await window.browser.getState()).experience.recentlyClosed.map(({ url }) => url),
+    );
+
+  await closeFixture(chrome);
+  await closeFixture(second);
+  await closeFixture(privateWindow);
+  await chrome.evaluate(() => window.browser.clearBrowsingData('cache'));
+  expect(await closedURLs(chrome)).toEqual([url]);
+  expect(await closedURLs(second)).toEqual([url]);
+  expect(await closedURLs(privateWindow)).toEqual([url]);
+
+  await chrome.getByRole('button', { name: 'Browser menu', exact: true }).click();
+  await chrome.getByRole('menuitem', { name: 'History', exact: true }).click();
+  const history = chrome.getByRole('dialog', { name: 'Browsing History' });
+  await history.getByRole('button', { name: 'Clear history', exact: true }).click();
+  await chrome
+    .getByRole('dialog', { name: 'Clear Browsing History', exact: true })
+    .getByRole('button', { name: 'Last hour', exact: true })
+    .click();
+  await expect(history.getByText('No recently closed tabs', { exact: true })).toBeVisible();
+  expect(await closedURLs(chrome)).toEqual([]);
+  expect(await closedURLs(second)).toEqual([]);
+  expect(await closedURLs(privateWindow)).toEqual([url]);
+});
 
 test('S65 verified top-level application links confirm once without navigating or opening a blank tab', async () => {
   const page = await fixturePage();
@@ -672,8 +1088,9 @@ test('S65 Settings exports requested content-free failure diagnostics and Cancel
   await expect(readFile(cancelled)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
-test('S65 completed downloads use the native quarantine helper, cancel risky Open, and recheck after restart', async () => {
+test('S65 completed downloads use the native quarantine helper, cancel risky Open, and recheck after restart', async ({}, info) => {
   const page = await fixturePage();
+  await chrome.evaluate(() => window.browser.updateAppearance({ theme: 'dark' }));
   await application.evaluate(({ dialog, shell }) => {
     const state = globalThis as typeof globalThis & {
       downloadOpenCalls: string[];
@@ -711,6 +1128,32 @@ test('S65 completed downloads use the native quarantine helper, cancel risky Ope
     .filter({ has: chrome.getByText('s65-risky.command', { exact: true }) });
   await expect(safe.getByRole('button', { name: 'Open file', exact: true })).toBeEnabled();
   await expect(risky.getByRole('button', { name: 'Open file', exact: true })).toBeEnabled();
+  await expect(safe.getByRole('progressbar')).toHaveCount(0);
+  await expect(risky.getByRole('progressbar')).toHaveCount(0);
+  const actions = safe.locator('.download-actions');
+  const completedButtons = ['Open file', 'Show in Finder', 'Remove record'].map((name) =>
+    actions.getByRole('button', { name, exact: true }),
+  );
+  for (const button of completedButtons) {
+    await expect(button).toBeVisible();
+    await expect(button.locator('svg')).toHaveCount(1);
+  }
+  const actionBounds = await Promise.all(completedButtons.map((button) => button.boundingBox()));
+  const filenameBounds = await safe.getByText('s65-safe.txt', { exact: true }).boundingBox();
+  expect(filenameBounds).not.toBeNull();
+  for (const bounds of actionBounds) {
+    expect(bounds).not.toBeNull();
+    expect(Math.abs(bounds!.y - actionBounds[0]!.y)).toBeLessThanOrEqual(1);
+    expect(bounds!.x).toBeGreaterThan(filenameBounds!.x + filenameBounds!.width);
+    expect(bounds!.y).toBeLessThan(filenameBounds!.y + filenameBounds!.height);
+  }
+  await actions.getByRole('button', { name: 'Show in Finder', exact: true }).hover();
+  const tooltip = safe.locator('.download-action-tooltip').filter({ hasText: /^Show in Finder$/u });
+  await expect(tooltip).toBeVisible();
+  await info.attach('downloads-completed', {
+    body: await chrome.getByRole('dialog', { name: 'Downloads', exact: true }).screenshot(),
+    contentType: 'image/png',
+  });
   for (const filename of ['s65-safe.txt', 's65-risky.command']) {
     expect(
       execFileSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', join(profile, filename)], {
@@ -984,10 +1427,17 @@ test('B20 open Downloads panel follows the live transfer and cancellation', asyn
   const page = await fixturePage();
   await page.getByText('Download fixture').click();
   await chrome.getByRole('button', { name: 'Downloads', exact: true }).click();
-  await expect(chrome.getByText('fixture.txt', { exact: true })).toBeVisible();
-  await expect(chrome.getByRole('progressbar')).toBeVisible();
-  await chrome.getByRole('button', { name: 'Cancel download', exact: true }).click();
-  await expect(chrome.getByRole('status')).toContainText('cancelled');
+  const row = chrome
+    .locator('.download-row')
+    .filter({ has: chrome.getByText('fixture.txt', { exact: true }) });
+  const progress = row.getByRole('progressbar', { name: 'fixture.txt progress', exact: true });
+  await expect(row).toBeVisible();
+  await expect(progress).toBeVisible();
+  const cancel = row.getByRole('button', { name: 'Cancel download', exact: true });
+  await expect(cancel.locator('svg')).toHaveCount(1);
+  await cancel.click();
+  await expect(row.getByRole('status')).toContainText('cancelled');
+  await expect(progress).toHaveCount(0);
 });
 
 test('B02 bookmark folder dialog supports cancel, validation and save', async () => {
@@ -1014,7 +1464,7 @@ test('B02 bookmark folder dialog supports cancel, validation and save', async ()
   expect(results.violations).toEqual([]);
 });
 
-test('window actions stay in their owning window and a live tab can move', async () => {
+test('window actions stay in their owning window and the tab menu omits move controls', async () => {
   const firstPage = await fixturePage();
   await firstPage.getByLabel('Draft').fill('live across windows');
   await chrome.getByRole('button', { name: 'Browser menu', exact: true }).click();
@@ -1044,17 +1494,320 @@ test('window actions stay in their owning window and a live tab can move', async
     .toBe(true);
   await expect(firstPage.getByLabel('Draft')).toHaveValue('live across windows');
   await chrome.getByRole('tab', { name: 'Reliability fixture' }).click({ button: 'right' });
-  await chrome.getByRole('button', { name: 'Move tab to new window', exact: true }).click();
+  const menu = chrome.locator('.tab-context-menu');
+  await expect(menu.getByRole('button', { name: 'Pin tab', exact: true })).toBeVisible();
+  await expect(menu.getByText(/^Move (tab|to workspace)/iu)).toHaveCount(0);
+});
+
+test('S67-02 shows exact tab slots, cancels cleanly and keeps Close space stable', async () => {
+  const ids = await chrome.evaluate(async (url) => {
+    const first = (await window.browser.getState()).activeTabId;
+    const second = await window.browser.newTab(`${url}/fixture?tab=two`);
+    const third = await window.browser.newTab(`${url}/fixture?tab=three`);
+    return [first, second, third];
+  }, base);
+  const tabs = chrome.getByRole('tablist', { name: 'Open tabs' });
+  const order = () =>
+    tabs
+      .locator('[data-tab-id]')
+      .evaluateAll((items) => items.map((item) => item.getAttribute('data-tab-id')));
+  const tab = (id: string) => tabs.locator(`[data-tab-id="${id}"]`).getByRole('tab');
+  await expect.poll(order).toEqual(ids);
+  const title = tabs.locator(`[data-tab-id="${ids[0]}"] .tab-title`);
+  const originalTitleBounds = await title.boundingBox();
+  await tab(ids[0]!).hover();
+  await expect.poll(() => title.boundingBox()).toEqual(originalTitleBounds);
+
+  const drag = async (id: string, against: string, side: 'before' | 'after') => {
+    // Sample the painted frame the mouse will grab, even if a preceding drop is still settling.
+    await tabs.evaluate((strip) => {
+      for (const animation of strip.getAnimations({ subtree: true })) {
+        if (animation.constructor === Animation) animation.pause();
+      }
+    });
+    await tab(id).evaluate((button) => {
+      button.addEventListener(
+        'pointerdown',
+        (event) => {
+          const left = button.closest('[data-tab-id]')!.getBoundingClientRect().left;
+          const offset = (event as PointerEvent).clientX - left;
+          button.setAttribute('data-observed-grab-offset', String(offset));
+        },
+        { once: true },
+      );
+    });
+    const grab = () =>
+      tab(id).evaluate((button) => {
+        const bounds = button.getBoundingClientRect();
+        const y = bounds.y + bounds.height / 2;
+        for (const offset of [12, bounds.width / 2, bounds.width / 4, bounds.width * 0.75]) {
+          const x = bounds.x + offset;
+          if (button.contains(document.elementFromPoint(x, y))) return { x, y };
+        }
+        return null;
+      });
+    await expect.poll(grab).not.toBeNull();
+    const from = (await grab())!;
+    const target = (await tab(against).boundingBox())!;
+    await chrome.mouse.move(from.x, from.y);
+    await chrome.mouse.down();
+    await chrome.mouse.move(
+      target.x + target.width * (side === 'before' ? 0.25 : 0.75),
+      target.y + target.height / 2,
+      { steps: 8 },
+    );
+    await expect(chrome.locator('.tab-drop-slot')).toBeVisible();
+    await expect(chrome.locator('.tab-drag-preview')).toHaveAttribute('data-dragged-tab', id);
+    await expect(chrome.locator('.tab-drop-slot')).toHaveAttribute(`data-${side}-tab`, against);
+    const targetX = target.x + target.width * (side === 'before' ? 0.25 : 0.75);
+    const grabOffset = Number.parseFloat(
+      (await tab(id).getAttribute('data-observed-grab-offset'))!,
+    );
+    await expect
+      .poll(async () => {
+        const preview = (await chrome.locator('.tab-drag-preview').boundingBox())!;
+        return Math.abs(preview.x - (targetX - grabOffset));
+      })
+      .toBeLessThan(2);
+  };
+
+  const firstBounds = (await tab(ids[0]!).boundingBox())!;
+  await drag(ids[2]!, ids[0]!, 'before');
   await expect
-    .poll(
-      () =>
-        application
-          .context()
-          .pages()
-          .filter((page) => /index\.html$/.test(page.url())).length,
+    .poll(async () => (await tab(ids[0]!).boundingBox())!.x)
+    .toBeGreaterThan(firstBounds.x + 8);
+  await expect.poll(order).toEqual(ids);
+  await chrome.keyboard.press('Escape');
+  await expect(chrome.locator('.tab-drag-preview')).toHaveCount(0);
+  await chrome.mouse.up();
+  await expect
+    .poll(async () => (await tab(ids[0]!).boundingBox())!.x)
+    .toBeCloseTo(firstBounds.x, 0);
+  await expect.poll(order).toEqual(ids);
+
+  await chrome.emulateMedia({ reducedMotion: 'no-preference' });
+  await chrome.evaluate((tabId) => {
+    const strip = document.querySelector('.tab-strip')!;
+    const inspectLanding = new MutationObserver(() => {
+      const tab = strip.querySelector<HTMLElement>(`[data-tab-id="${tabId}"]`);
+      if (!tab || tab !== strip.firstElementChild) return;
+      const landing = tab.getAnimations().find((animation) => animation.constructor === Animation);
+      if (landing) {
+        for (const animation of strip.getAnimations({ subtree: true })) {
+          if (animation.constructor === Animation) animation.pause();
+        }
+        tab.dataset.observedLanding = 'true';
+      }
+      inspectLanding.disconnect();
+    });
+    inspectLanding.observe(strip, { childList: true });
+  }, ids[2]);
+  await drag(ids[2]!, ids[0]!, 'before');
+  await chrome.mouse.up();
+  await expect.poll(order).toEqual([ids[2], ids[0], ids[1]]);
+  await expect(tabs.locator(`[data-tab-id="${ids[2]}"]`)).toHaveAttribute(
+    'data-observed-landing',
+    'true',
+  );
+  await drag(ids[2]!, ids[0]!, 'after');
+  await chrome.mouse.up();
+  await expect.poll(order).toEqual([ids[0], ids[2], ids[1]]);
+
+  await chrome.emulateMedia({ reducedMotion: 'reduce' });
+  await expect
+    .poll(() =>
+      tabs.evaluate((element) =>
+        getComputedStyle(element).getPropertyValue('--motion-duration-normal').trim(),
+      ),
     )
-    .toBe(3);
-  await expect(firstPage.getByLabel('Draft')).toHaveValue('live across windows');
+    .toBe('0ms');
+  await drag(ids[2]!, ids[1]!, 'after');
+  await chrome.mouse.up();
+  await expect.poll(order).toEqual(ids);
+  expect(
+    await tabs.evaluate(
+      (element) =>
+        element
+          .getAnimations({ subtree: true })
+          .filter((animation) => animation.constructor === Animation).length,
+    ),
+  ).toBe(0);
+  await chrome.emulateMedia({ reducedMotion: 'no-preference' });
+
+  await chrome.evaluate(
+    (tabId) =>
+      window.browser.updateBrowserExperience({
+        type: 'island-create',
+        tabIds: [tabId],
+        name: 'Fixture Island',
+      }),
+    ids[1]!,
+  );
+  await expect(chrome.locator('.tab-island')).toBeVisible();
+  await drag(ids[2]!, ids[1]!, 'after');
+  await expect(chrome.locator('.tab-island.drag-over')).toBeVisible();
+  await chrome.mouse.up();
+  await expect(chrome.locator('.tab-island [data-tab-id]')).toHaveCount(2);
+  await drag(ids[2]!, ids[0]!, 'before');
+  await chrome.mouse.up();
+  await expect(chrome.locator('.tab-island [data-tab-id]')).toHaveCount(1);
+
+  await application.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]!.setContentSize(720, 600);
+  });
+  await chrome.evaluate(async () => {
+    for (let index = 0; index < 14; index += 1) await window.browser.newTab('about:blank');
+  });
+  const viewport = chrome.locator('.tab-scroll-viewport');
+  await viewport.evaluate((element) => {
+    element.scrollLeft = 0;
+  });
+  const beforeOverflowDrag = await order();
+  const edge = (await viewport.boundingBox())!;
+  const first = (await tab(beforeOverflowDrag[0]!).boundingBox())!;
+  await chrome.mouse.move(first.x + first.width / 2, first.y + first.height / 2);
+  await chrome.mouse.down();
+  await chrome.mouse.move(edge.x + edge.width - 6, first.y + first.height / 2, { steps: 12 });
+  await expect.poll(() => viewport.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  await chrome.keyboard.press('Escape');
+  await chrome.mouse.up();
+  await expect.poll(order).toEqual(beforeOverflowDrag);
+});
+
+test('S67-02 drags the last live tab outside its window with its draft intact', async () => {
+  const page = await fixturePage();
+  await page.getByLabel('Draft').fill('keep this unsaved draft');
+  const source = await chrome.evaluate(async () => (await window.browser.getState()).activeTabId);
+  const tab = chrome.getByRole('tab', { name: 'Reliability fixture' });
+  await tab.scrollIntoViewIfNeeded();
+  const box = (await tab.boundingBox())!;
+  const x = box.x + 12;
+  const y = box.y + box.height / 2;
+  const windowCount = () =>
+    application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+
+  await chrome.mouse.move(x, y);
+  await chrome.mouse.down();
+  await chrome.mouse.move(x + 24, y + 200, { steps: 12 });
+  await expect(chrome.locator('.tab-drag-preview')).toBeVisible();
+  await chrome.mouse.up();
+  expect(await windowCount()).toBe(1);
+  await expect(tab).toBeVisible();
+
+  await chrome.mouse.move(x, y);
+  await chrome.mouse.down();
+  await chrome.mouse.move(x + 18, y, { steps: 4 });
+  await expect(chrome.locator('.tab-drag-preview')).toBeVisible();
+  await chrome.mouse.move(x + 24, -120, { steps: 8 });
+  await chrome.mouse.up();
+  await expect.poll(windowCount).toBe(2);
+  const target = () =>
+    application
+      .context()
+      .pages()
+      .find((candidate) => candidate !== chrome && /index\.html$/.test(candidate.url()));
+  await expect
+    .poll(async () => target()?.evaluate(async () => (await window.browser.getState()).activeTabId))
+    .toBe(source);
+  await expect(target()!.getByRole('tab')).toHaveCount(1);
+  await expect(page.getByLabel('Draft')).toHaveValue('keep this unsaved draft');
+  await expect(chrome.getByRole('tab', { name: 'New tab' })).toBeVisible();
+  await chrome.getByRole('button', { name: 'New tab', exact: true }).click();
+  await expect(chrome.getByRole('tab')).toHaveCount(2);
+});
+
+test('S67-04 restores pinned sidebar layout when the page fits again', async () => {
+  const sidebar = application
+    .context()
+    .pages()
+    .find((page) => page.url().endsWith('surface=sidebar'))!;
+  await sidebar.getByRole('button', { name: 'Fixture sidebar', exact: true }).click();
+  const handlePage = application
+    .context()
+    .pages()
+    .find((page) => page.url().endsWith('surface=sidebar-resize'))!;
+  const separator = handlePage.getByRole('separator', { name: 'Resize sidebar panel' });
+  const bounds = () =>
+    application.evaluate(({ BrowserWindow, WebContentsView }, websiteURL) => {
+      const owner = BrowserWindow.getAllWindows()[0]!;
+      const views = owner.contentView.children.filter((view) => view instanceof WebContentsView);
+      return {
+        contentWidth: owner.getContentSize()[0],
+        page: views.find((view) => view.webContents.getURL() === websiteURL)?.getBounds(),
+        handle: views
+          .find((view) => view.webContents.getURL().endsWith('surface=sidebar-resize'))
+          ?.getBounds(),
+      };
+    }, `${base}/fixture`);
+  const setWidth = (width: number) =>
+    application.evaluate(({ BrowserWindow }, width) => {
+      const owner = BrowserWindow.getAllWindows()[0]!;
+      owner.setContentSize(width, owner.getContentSize()[1]!);
+    }, width);
+
+  await setWidth(1100);
+  await expect.poll(async () => (await bounds()).page?.x).toBe(442);
+  await separator.press('ArrowRight');
+  await expect(separator).toHaveAttribute('aria-valuenow', '410');
+  await expect.poll(async () => (await bounds()).page?.x).toBe(462);
+  await expect.poll(async () => (await bounds()).handle?.x).toBe(458);
+
+  await setWidth(720);
+  await expect.poll(async () => (await bounds()).page?.x).toBe(52);
+  await expect.poll(async () => (await bounds()).page?.width).toBe(668);
+  await expect(separator).toHaveAttribute('aria-valuenow', '410');
+  await expect.poll(async () => (await bounds()).handle?.x).toBe(458);
+
+  await setWidth(1100);
+  await expect.poll(async () => (await bounds()).page?.x).toBe(462);
+  await expect.poll(async () => (await bounds()).page?.width).toBe(638);
+  await handlePage.mouse.move(4, 40);
+  await handlePage.mouse.down();
+  await handlePage.mouse.move(16, 40);
+  await expect.poll(async () => (await bounds()).page?.x).toBe(474);
+  // The native view moves with the divider, so x=4 is again under the pointer.
+  await handlePage.mouse.move(4, 40);
+  await handlePage.mouse.up();
+  await expect
+    .poll(() =>
+      chrome.evaluate(async () => (await window.browser.getState()).experience.sidebar.panelWidth),
+    )
+    .toBe(422);
+  await sidebar.getByRole('button', { name: 'Fixture sidebar', exact: true }).click();
+  await expect.poll(async () => (await bounds()).page?.x).toBe(52);
+});
+
+test('S67-05 uses opaque chrome, stronger focus and instant feedback with larger controls', async () => {
+  await chrome.emulateMedia({ reducedMotion: 'reduce' });
+  const persistent = chrome.locator('.persistent-chrome');
+  const toolbar = chrome.getByRole('combobox', { name: 'Address and search' });
+  const initialHeight = (await persistent.boundingBox())!.height;
+  await chrome.evaluate(() => {
+    const root = document.documentElement;
+    root.style.fontSize = '24px';
+    root.setAttribute('data-increase-contrast', '');
+    root.setAttribute('data-reduce-transparency', '');
+  });
+  await expect(persistent).toHaveCSS('backdrop-filter', 'none');
+  await expect(toolbar).toBeVisible();
+  await expect
+    .poll(async () => (await persistent.boundingBox())!.height)
+    .toBeGreaterThan(initialHeight);
+  await expect(chrome.locator('.tab-close').first()).toHaveCSS('transition-delay', '0s');
+  await expect(chrome.locator('.tab-close').first()).toHaveCSS('transition-duration', '0s');
+  await chrome.getByRole('button', { name: 'Search tabs', exact: true }).focus();
+  const ringWidth = await chrome
+    .locator('html')
+    .evaluate((element) => getComputedStyle(element).getPropertyValue('--focus-ring-width').trim());
+  expect(ringWidth).toBe('3px');
+  const lightFill = await persistent.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  await chrome.evaluate(() => {
+    document.documentElement.dataset.theme = 'dark';
+  });
+  await expect(persistent).not.toHaveCSS('background-color', lightFill);
+  await expect(persistent).toHaveCSS('backdrop-filter', 'none');
 });
 
 test('renderer crash exposes recovery and reloads the failed page', async () => {
@@ -1420,7 +2173,7 @@ test('normal Quit finishes and restart restores URLs with fresh document authori
 test('Search Tabs traps keyboard focus and Escape returns it to the invoking control', async () => {
   const open = chrome.getByRole('button', { name: 'Search tabs', exact: true });
   await open.click();
-  const search = chrome.getByRole('textbox', { name: 'Search tabs', exact: true });
+  const search = chrome.getByRole('combobox', { name: 'Search tabs', exact: true });
   await expect(search).toBeFocused();
   await search.press('Shift+Tab');
   expect(
@@ -1844,8 +2597,8 @@ test('overflowing tabs scroll independently and keep browser actions reachable',
   await expect(firstTab).not.toBeInViewport();
   await searchTabs.click();
   const search = chrome.getByRole('dialog', { name: 'Search tabs', exact: true });
-  await search.getByRole('textbox', { name: 'Search tabs' }).fill('Reliability fixture');
-  await search.getByRole('button', { name: /Reliability fixture/ }).click();
+  await search.getByRole('combobox', { name: 'Search tabs' }).fill('Reliability fixture');
+  await search.getByRole('option', { name: /Reliability fixture/ }).click();
   await expect(firstTab).toHaveAttribute('aria-selected', 'true');
   await expect(firstTab).toBeInViewport({ ratio: 0.9 });
 

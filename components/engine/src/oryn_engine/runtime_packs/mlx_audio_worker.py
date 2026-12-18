@@ -10,6 +10,7 @@ import math
 import os
 import pickle
 import re
+import secrets
 import sys
 import wave
 import zipfile
@@ -17,15 +18,18 @@ from importlib.metadata import version
 from pathlib import Path
 from unittest.mock import patch
 
+from oryn_engine.mlx_audio_tasks import (
+    ACE_MUSIC_MAX_LYRICS,
+    ACE_MUSIC_TASK,
+    PACK_ID,
+    TASK_CONTRACTS,
+)
 from oryn_engine.model_metadata import parse_metadata
 
-PACK_ID = "oryn.mlx-audio"
-MLX_AUDIO_VERSION = "0.6.8"
-TASK_CONTRACTS = {
-    "text-to-speech": "speech-synthesis-v1",
-    "automatic-speech-recognition": "transcription-v1",
-}
+MLX_AUDIO_VERSION = "0.6.12"
 MAX_AUDIO_SECONDS = 30
+MUSIC_SAMPLE_RATE = 48000
+MUSIC_CHANNELS = 2
 MAX_REQUEST_BYTES = 1024 * 1024
 MAX_RESULT_BYTES = 900 * 1024
 MAX_NUMERIC_BYTES = 128 * 1024 * 1024
@@ -49,6 +53,23 @@ def input_value(task: str, value: object) -> dict:
     """Validate the closed public task input without importing native libraries."""
     if not isinstance(value, dict) or task not in TASK_CONTRACTS:
         raise ValueError("MODEL_INPUT_INVALID")
+    if task == ACE_MUSIC_TASK:
+        from oryn_engine.shared_tasks import _schemas
+
+        if not _schemas().is_valid("taskInput." + TASK_CONTRACTS[task], value):
+            raise ValueError("MODEL_INPUT_INVALID")
+        music = {"durationSeconds": 10, "lyrics": "[Instrumental]", "seed": -1} | value
+        if (
+            not music["prompt"].strip()
+            or not math.isfinite(music["durationSeconds"])
+            or type(music["seed"]) is not int
+            or len(music["lyrics"]) > ACE_MUSIC_MAX_LYRICS
+            or any("<|" in music[key] or "|>" in music[key] for key in ("prompt", "lyrics"))
+        ):
+            raise ValueError("MODEL_INPUT_INVALID")
+        if music["lyrics"].strip() == "[Instrumental]":
+            music["lyrics"] = ""
+        return music
     language = value.get("language", "auto")
     if not isinstance(language, str) or not 1 <= len(language) <= 32:
         raise ValueError("MODEL_INPUT_INVALID")
@@ -221,6 +242,7 @@ def _preflight(root, config, task):
         raise ValueError("MODEL_RUNTIME_INCOMPATIBLE")
     codec_path = root / mlx_audio_tasks.QWEN3_TTS_CODEC_CONFIG
     qwen3_tts = mlx_audio_tasks.model_family(config, task) == "qwen3_tts"
+    music_configs = {}
     for path in paths:
         if path.is_file() and (path.name == "config.json" or path.name.endswith("_config.json")):
             # Native tokenizer/processor post-load hooks receive local paths, but
@@ -231,6 +253,12 @@ def _preflight(root, config, task):
                 mlx_audio_tasks.validate_qwen3_tts_codec(metadata)
             else:
                 validate_model_config(metadata)
+            if task == ACE_MUSIC_TASK:
+                name = path.relative_to(root).as_posix()
+                if name in mlx_audio_tasks.ACE_MUSIC_COMPONENT_CONFIGS:
+                    music_configs[name] = metadata
+    if task == ACE_MUSIC_TASK:
+        mlx_audio_tasks.validate_ace_music_components(music_configs)
     weights = [path for path in paths if path.suffix == ".safetensors" and path.is_file()]
     if sum(path.stat().st_size for path in weights) > 128 * 1024**3:
         raise ValueError("MODEL_RUNTIME_INCOMPATIBLE")
@@ -454,11 +482,12 @@ def _load(root: Path, task: str):
     config = mlx_audio_tasks.validate_config(config, task)
     components = _preflight(root, config, task)
     capability = mlx_audio_tasks.capability(config, task)
-    if capability is None or capability["category"] not in {"tts", "stt"}:
+    if capability is None or capability["category"] not in {"tts", "stt", "music"}:
         raise ValueError("MODEL_RUNTIME_INCOMPATIBLE")
     # Only a reviewed family from the signed build table reaches the bundled
     # loader. Local directory names and repository code never select imports.
     utils = importlib.import_module(f"mlx_audio.{capability['category']}.utils")
+    options = {"weight_bits": 8} if task == ACE_MUSIC_TASK else {}
     with _native_model_config(capability, config, components):
         model = utils.load_model(
             root,
@@ -467,6 +496,7 @@ def _load(root: Path, task: str):
             strict=True,
             trust_remote_code=False,
             local_files_only=True,
+            **options,
         )
     return model, capability
 
@@ -601,6 +631,85 @@ def _transcription(model, capability, value, input_path):
     return output_value("automatic-speech-recognition", result)
 
 
+def _music(model, capability, value, output_path):
+    import numpy as np
+
+    if (
+        output_path is None
+        or output_path.name != "result.wav"
+        or output_path.exists()
+        or not output_path.parent.is_dir()
+    ):
+        raise ValueError("MODEL_INPUT_INVALID")
+    if not {"text", "lyrics", "duration", "seed", "progress_callback"} <= _parameters(
+        model, capability
+    ):
+        raise ValueError("MODEL_RUNTIME_INCOMPATIBLE")
+
+    limit = math.ceil(value["durationSeconds"] * MUSIC_SAMPLE_RATE)
+    seed = value["seed"] if value["seed"] >= 0 else secrets.randbits(32)
+    event("job.progress", {"stage": "encoding-prompt", "progress": 0.3})
+    last_progress = 0.3
+
+    def report_progress(stage, current, total):
+        nonlocal last_progress
+        if stage in {"music", "denoise", "decode"} and total > 0:
+            progress = 0.35 + 0.5 * min(current / total, 1)
+            if progress > last_progress:
+                last_progress = progress
+                event("job.progress", {"stage": "generating-audio", "progress": progress})
+
+    frames = 0
+    final = False
+    target = output_path.open("xb")
+    try:
+        with target, wave.open(target, "wb") as audio_file:
+            audio_file.setnchannels(MUSIC_CHANNELS)
+            audio_file.setsampwidth(2)
+            audio_file.setframerate(MUSIC_SAMPLE_RATE)
+            chunks = model.generate(
+                text=value["prompt"],
+                lyrics=value["lyrics"],
+                duration=value["durationSeconds"],
+                seed=seed,
+                progress_callback=report_progress,
+            )
+            with contextlib.closing(chunks):
+                for chunk in chunks:
+                    samples = np.asarray(chunk.audio)
+                    if (
+                        final
+                        or chunk.sample_rate != MUSIC_SAMPLE_RATE
+                        or samples.ndim != 2
+                        or samples.shape[1] != MUSIC_CHANNELS
+                        or not 1 <= len(samples) <= limit - frames
+                        or samples.dtype.kind != "f"
+                        or not np.isfinite(samples).all()
+                        or chunk.audio_samples.get("start_sample") != frames
+                        or chunk.samples != len(samples)
+                    ):
+                        raise ValueError("MODEL_GENERATION_FAILED")
+                    pcm = np.rint(np.clip(samples, -1, 1) * 32767).astype("<i2")
+                    audio_file.writeframesraw(pcm.tobytes())
+                    frames += len(samples)
+                    final = chunk.is_final_chunk
+            if not frames or final is not True:
+                raise ValueError("MODEL_GENERATION_FAILED")
+    except Exception:
+        output_path.unlink(missing_ok=True)
+        raise
+    event("job.progress", {"stage": "writing-audio", "progress": 0.95})
+    return {
+        "relativeOutput": output_path.name,
+        "mediaType": "audio/wav",
+        "sampleRate": MUSIC_SAMPLE_RATE,
+        "channels": MUSIC_CHANNELS,
+        "frames": frames,
+        "durationSeconds": frames / MUSIC_SAMPLE_RATE,
+        "backend": "mlx",
+    }
+
+
 def generate(payload):
     root, input_path, output_path = _paths(payload)
     task = payload["task"]
@@ -624,6 +733,8 @@ def generate(payload):
         event("job.progress", {"stage": "running-model", "progress": 0.3})
         if task == "text-to-speech":
             return _speech(model, capability, value, input_path, output_path)
+        if task == ACE_MUSIC_TASK:
+            return _music(model, capability, value, output_path)
         return _transcription(model, capability, value, input_path)
 
 
@@ -646,11 +757,12 @@ def main():
             raise ValueError("MODEL_INPUT_INVALID")
         installed = verify_runtime()
         if request["command"] == "probe":
-            # Import the two public backends before reporting availability; a
-            # version marker alone cannot prove that the dependency closure loads.
+            # Import native loaders before reporting availability.
             with contextlib.redirect_stdout(sys.stderr):
                 importlib.import_module("mlx_audio.tts.utils")
                 importlib.import_module("mlx_audio.stt.utils")
+                importlib.import_module("mlx_audio.music.utils")
+                importlib.import_module("mlx_audio.music.models.ace_music")
             if set(TASK_CONTRACTS.values()) != set(
                 pack.runner("mlx-audio.shared-tasks").task_contracts
             ):

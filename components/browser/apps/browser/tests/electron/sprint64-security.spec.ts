@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { createServer as createTLSServer } from 'node:https';
+import { openSavedLoginForm } from '../../src/main/saved-login-form';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -557,6 +558,88 @@ test('valid fixture TLS has truthful chrome and a read-only certificate viewer',
   await test
     .info()
     .attach('Read-only fixture certificate viewer', { path: screenshot, contentType: 'image/png' });
+});
+
+test('S68 fills only a live exact-origin form and leaves submission to the user', async () => {
+  const url = `https://secure.test:${tlsPort}/valid`;
+  const origin = new URL(url).origin;
+  const page = await navigate(url);
+  await expect
+    .poll(() =>
+      chrome.evaluate(async () => (await window.browser.getBrowserData()).connection?.state),
+    )
+    .toBe('secure');
+  const contentsId = await chrome.evaluate(async () => {
+    const state = await window.browser.getState();
+    return state.tabs.find((tab) => tab.tabId === state.activeTabId)!.webContentsId;
+  });
+  const send = (method: string, params?: Record<string, unknown>) =>
+    app.evaluate(
+      ({ webContents }, command) =>
+        webContents
+          .fromId(command.contentsId)!
+          .debugger.sendCommand(command.method, command.params),
+      { contentsId, method, params },
+    );
+  const formMarkup = `<form method="post" action="/receive">
+    <input aria-label="Account" name="account" autocomplete="username">
+    <input aria-label="Password" name="password" type="password" autocomplete="current-password">
+    <button>Sign in</button></form>`;
+  const account = page.getByLabel('Account', { exact: true });
+  const password = page.getByLabel('Password', { exact: true });
+  const openForm = () => openSavedLoginForm(send, origin, url, () => true);
+
+  await page.evaluate(
+    (markup) => document.body.insertAdjacentHTML('beforeend', markup),
+    formMarkup,
+  );
+  const accepted = await openForm();
+  expect(accepted).toBeDefined();
+  try {
+    expect(await accepted!.fill('fixture-account', 'fixture-password')).toBe(true);
+    await expect(account).toHaveValue('fixture-account');
+    await expect(password).toHaveValue('fixture-password');
+    expect(received).toHaveLength(0);
+  } finally {
+    await accepted!.release();
+  }
+
+  await page.evaluate(() => document.querySelector('form')!.reset());
+  const changed = await openForm();
+  expect(changed).toBeDefined();
+  try {
+    await page.evaluate(() => document.querySelector('form')!.setAttribute('action', '/other'));
+    expect(await changed!.isCurrent()).toBe(false);
+    expect(await changed!.fill('fixture-account', 'fixture-password')).toBe(false);
+    await expect(password).toBeEmpty();
+  } finally {
+    await changed!.release();
+  }
+
+  for (const action of [
+    'http://secure.test/receive',
+    `https://frame.test:${tlsPort}/receive`,
+    'https://secure.test:1/receive',
+  ]) {
+    await page.evaluate(
+      (destination) => document.querySelector('form')!.setAttribute('action', destination),
+      action,
+    );
+    expect(await openForm()).toBeUndefined();
+  }
+  await page.evaluate((markup) => {
+    document.querySelector('form')!.remove();
+    const frame = document.createElement('iframe');
+    frame.srcdoc = markup;
+    document.body.append(frame);
+  }, formMarkup);
+  await expect(page.frameLocator('iframe').getByLabel('Password')).toBeVisible();
+  expect(await openForm()).toBeUndefined();
+  expect(received).toHaveLength(0);
+  expect(await page.evaluate(() => 'browser' in window)).toBe(false);
+  await expect(
+    chrome.evaluate(() => window.browser.getSavedLoginFillOptions()),
+  ).resolves.toBeNull();
 });
 
 test('intermediate certificate chain has exact viewer metadata and exports the reviewed bytes', async () => {

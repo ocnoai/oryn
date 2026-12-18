@@ -18,7 +18,7 @@ import {
   isExternalApplicationNavigation,
   type ExternalApplicationHandoff,
 } from './external-application-handoff';
-import type { BrowserTabState } from '../shared/ipc';
+import type { BrowserReloadMode, BrowserTabState } from '../shared/ipc';
 import { DEFAULT_WORKSPACE_ID } from './data/browser-experience-store';
 import {
   createOrynNetworkErrorURL,
@@ -46,6 +46,7 @@ interface ManagedTab {
   faviconRequestId: number;
   faviconAbort?: AbortController;
   closing?: Promise<boolean>;
+  closingPage?: { url: string; title: string };
   crashed?: boolean;
   lastHistoryURL?: string;
   unwire?: () => void;
@@ -89,6 +90,7 @@ export class TabManager extends EventEmitter {
   private activeTabId?: string;
   private bounds = { x: 0, y: 0, width: 0, height: 0 };
   private destroying = false;
+  private preservingOpenTabs = false;
   private batching = false;
   private restartFrozen = false;
 
@@ -251,6 +253,14 @@ export class TabManager extends EventEmitter {
     this.publishState();
   }
 
+  canTransferTab(tabId: string): boolean {
+    const tab = this.tabs.get(tabId);
+    return (
+      !this.options.privateMode &&
+      Boolean(tab && !tab.closing && !tab.view.webContents.isDestroyed())
+    );
+  }
+
   async closeTabs(ids: string[]): Promise<boolean> {
     this.destroying = true;
     try {
@@ -342,19 +352,26 @@ export class TabManager extends EventEmitter {
       this.removeClosedTab(tab);
       return true;
     }
-    const title = contents.getTitle();
-    const url = contents.getURL();
+    tab.closingPage = {
+      title: contents.getTitle(),
+      url: tab.failedNavigationURL ?? (contents.getURL() || tab.currentURL),
+    };
     tab.closing = requestPageClose(contents, this.window);
     try {
       const accepted = await tab.closing;
-      if (accepted) this.removeClosedTab(tab, url, title);
+      if (accepted) this.removeClosedTab(tab);
       return accepted;
     } finally {
       tab.closing = undefined;
+      tab.closingPage = undefined;
     }
   }
 
-  private removeClosedTab(tab: ManagedTab, url = tab.currentURL, title = ''): void {
+  private removeClosedTab(
+    tab: ManagedTab,
+    url = tab.closingPage?.url ?? tab.currentURL,
+    title = tab.closingPage?.title ?? '',
+  ): void {
     if (this.tabs.get(tab.tabId) !== tab) return;
     const tabId = tab.tabId;
     const wasActive = this.activeTabId === tabId;
@@ -364,7 +381,8 @@ export class TabManager extends EventEmitter {
     // those callbacks can try to read a WebContents that Electron has already cleared.
     this.tabs.delete(tabId);
     if (wasActive) this.activeTabId = undefined;
-    if (url) {
+    // Window teardown retains its open-tab snapshot for session restore.
+    if (url && !this.preservingOpenTabs) {
       this.browserData.sessions.pushRecentlyClosed({
         url,
         title,
@@ -415,15 +433,29 @@ export class TabManager extends EventEmitter {
     }
   }
 
-  reopenRecentlyClosed(): BrowserTab | undefined {
-    const closed = this.browserData.sessions.listRecentlyClosed()[0];
+  reopenRecentlyClosed(closureId?: string): BrowserTab | undefined {
+    const entries = this.browserData.sessions.listRecentlyClosed();
+    const closed =
+      closureId === undefined ? entries[0] : entries.find((entry) => entry.closureId === closureId);
     if (!closed) return undefined;
-    const restored = this.createTab(closed.url, true, {
-      workspaceId: closed.workspaceId,
-      islandId: closed.islandId,
-      pinned: closed.pinned,
+    let restored: BrowserTab | undefined;
+    const previous = this.activeTabId;
+    this.batch(() => {
+      const tab = this.createTab(closed.url, true, {
+        workspaceId: closed.workspaceId,
+        islandId: closed.islandId,
+        pinned: closed.pinned,
+      });
+      try {
+        // Save the new open tab and consume the closure in the same session write.
+        if (!this.saveOpenTabSnapshot(closed.closureId)) throw new Error('TAB_RESTORE_FAILED');
+        restored = tab;
+      } catch (error) {
+        this.removeClosedTab(this.requireTab(tab.tabId), '');
+        if (previous && this.tabs.has(previous)) this.activateTab(previous);
+        throw error;
+      }
     });
-    this.browserData.sessions.popRecentlyClosed();
     return restored;
   }
 
@@ -521,15 +553,26 @@ export class TabManager extends EventEmitter {
     this.publishState();
   }
 
-  reorder(tabId: string, beforeTabId?: string): void {
+  reorder(tabId: string, beforeTabId?: string, afterTabId?: string, islandId?: string): void {
     const tab = this.requireTab(tabId);
-    const target = beforeTabId ? this.requireTab(beforeTabId) : undefined;
+    const targetId = beforeTabId ?? afterTabId;
+    const target = targetId ? this.requireTab(targetId) : undefined;
     if (target && target.workspaceId !== tab.workspaceId) throw new Error('TAB_WORKSPACE_MISMATCH');
     if (target?.tabId === tabId) return;
+    const destinationIsland = target ? target.islandId : islandId;
+    if (
+      destinationIsland &&
+      !this.browserData.experience
+        .read()
+        .islands.some(
+          (item) => item.islandId === destinationIsland && item.workspaceId === tab.workspaceId,
+        )
+    )
+      throw new Error('TAB_ISLAND_NOT_FOUND');
     tab.pinned = target?.pinned ?? false;
-    tab.islandId = target?.islandId;
+    tab.islandId = tab.pinned ? undefined : destinationIsland;
     const ordered = [...this.tabs.values()].filter((item) => item !== tab);
-    const index = target ? ordered.indexOf(target) : ordered.length;
+    const index = target ? ordered.indexOf(target) + (beforeTabId ? 0 : 1) : ordered.length;
     ordered.splice(index, 0, tab);
     this.tabs.clear();
     for (const item of ordered) this.tabs.set(item.tabId, item);
@@ -704,21 +747,42 @@ export class TabManager extends EventEmitter {
     }
   }
 
-  reload(): void {
+  reload(mode: BrowserReloadMode = 'normal'): void | Promise<void> {
     if (this.restartFrozen) return;
     const tab = this.requireActiveTab();
+    if (mode === 'empty-cache') {
+      const contents = tab.view.webContents;
+      const generation = tab.loadGeneration;
+      return contents.session.clearCache().then(() => {
+        if (
+          this.restartFrozen ||
+          this.tabs.get(tab.tabId) !== tab ||
+          tab.closing ||
+          tab.loadGeneration !== generation ||
+          contents.isDestroyed()
+        ) {
+          return;
+        }
+        this.reloadTab(tab, true);
+      });
+    }
+    this.reloadTab(tab, mode === 'hard');
+  }
+
+  private reloadTab(tab: ManagedTab, ignoreCache: boolean): void {
     tab.crashed = false;
     if (tab.failedNavigationURL) {
       const target = tab.failedNavigationURL;
       tab.failedNavigationURL = undefined;
-      this.loadWhenObserved(tab, target);
+      this.loadWhenObserved(tab, target, ignoreCache);
       return;
     }
     if (tab.pendingURL) {
-      this.loadWhenObserved(tab, tab.pendingURL);
+      this.loadWhenObserved(tab, tab.pendingURL, ignoreCache);
       return;
     }
-    tab.view.webContents.reload();
+    if (ignoreCache) tab.view.webContents.reloadIgnoringCache();
+    else tab.view.webContents.reload();
   }
 
   stop(): void {
@@ -728,7 +792,7 @@ export class TabManager extends EventEmitter {
     tab.view.webContents.stop();
   }
 
-  private loadWhenObserved(tab: ManagedTab, url: string): void {
+  private loadWhenObserved(tab: ManagedTab, url: string, ignoreCache = false): void {
     const generation = (tab.loadGeneration = (tab.loadGeneration ?? 0) + 1);
     const contents = tab.view.webContents;
     const securityClass = tab.securityClass;
@@ -935,7 +999,10 @@ export class TabManager extends EventEmitter {
       }
       tab.pendingURL = undefined;
       trace('target-started');
-      void contents.loadURL(url).then(
+      const loading = ignoreCache
+        ? contents.loadURL(url, { extraHeaders: 'Cache-Control: no-cache\nPragma: no-cache' })
+        : contents.loadURL(url);
+      void loading.then(
         () => trace('target-resolved'),
         (error) => trace('target-rejected', failure(error)),
       );
@@ -977,11 +1044,13 @@ export class TabManager extends EventEmitter {
 
   async closeAll(): Promise<boolean> {
     this.destroying = true;
+    this.preservingOpenTabs = true;
     try {
       for (const id of [...this.tabs.keys()]) if (!(await this.closeTab(id))) return false;
       return true;
     } finally {
       this.destroying = false;
+      this.preservingOpenTabs = false;
       if (!this.activeTabId && this.tabs.size) this.activateTab(this.tabs.keys().next().value!);
     }
   }
@@ -994,6 +1063,7 @@ export class TabManager extends EventEmitter {
 
   destroy(): void {
     this.destroying = true;
+    this.preservingOpenTabs = true;
     for (const tabId of [...this.tabs.keys()]) {
       const tab = this.requireTab(tabId);
       const contents = tab.view.webContents;
@@ -1002,6 +1072,7 @@ export class TabManager extends EventEmitter {
     }
     this.activeTabId = undefined;
     this.destroying = false;
+    this.preservingOpenTabs = false;
   }
 
   private installNavigationPolicy(tab: ManagedTab): void {
@@ -1289,9 +1360,13 @@ export class TabManager extends EventEmitter {
 
   private publishState(): void {
     if (this.batching || this.destroying) return;
+    if (this.saveOpenTabSnapshot()) this.emit('state-changed');
+  }
+
+  private saveOpenTabSnapshot(restoredClosureId?: string): boolean {
     const snapshots = this.getTabs();
     // Let close cleanup choose the successor before notifying active-tab consumers.
-    if (!snapshots.some((tab) => tab.tabId === this.activeTabId)) return;
+    if (!snapshots.some((tab) => tab.tabId === this.activeTabId)) return false;
     const activeIndex = Math.max(
       0,
       snapshots.findIndex((tab) => tab.tabId === this.activeTabId),
@@ -1307,8 +1382,9 @@ export class TabManager extends EventEmitter {
         pinned: tab.pinned,
       })),
       activeIndex,
+      restoredClosureId,
     );
-    this.emit('state-changed');
+    return true;
   }
 
   private visibleTabIds(

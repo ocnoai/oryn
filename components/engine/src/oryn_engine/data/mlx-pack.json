@@ -3,14 +3,14 @@
     "kind": "runtime-pack",
     "schemaVersion": 1,
     "packId": "oryn.mlx-lm",
-    "version": "0.12.0",
+    "version": "0.13.0",
     "publisher": "oryn.first-party",
     "abi": "1",
     "runtime": {
       "kind": "python",
       "entrypoint": "oryn_engine.runtime_packs.mlx_lm_worker"
     },
-    "dependencyClosure": "mlx-lm0.32.2-vlm0.8.1-gemma4mm1-prism1-boldingmtp1-kolibri1-shared-mlx0.32.5-py312",
+    "dependencyClosure": "mlx-lm0.32.2-vlm0.8.5-gemma4mm1-prism1-boldingmtp1-kolibri1-shared-mlx0.32.5-py312",
     "runners": [
       {
         "runnerId": "mlx.chat",
@@ -53,7 +53,7 @@
   "integrity": {
     "algorithm": "rsa-sha256",
     "keyId": "oryn-sprint47-development-2026",
-    "digest": "d9021b0528a1460379251a088c3f417e9acb8b1c2198869e2eceaebcbe2a424d",
-    "signature": "K3nCdNMj6oHwCBut5zMaoZ9LWbjMZgxBGlRSmGmiLuObnNiEDY5cvxsPIDmiTNwWAcpUSodUuK/5PI7qrh9k0c9kb7DLtOzRrQMDWv+sYJ72H0lwPoHNNY22esdn59disCKPWdt5pwWCGmFlDyQR5Bn2IhHhcCvK6l4u1KquwDpMmXh+YoMaCQMCN2FqXISNSDWyg9hScXtDVSZL1W/rMfHti95J0Vluw9J2hFUh5Gi0jDNdZ1SDbSSeJMKtb9Y2gWkuTy0bwvdxQCi8ffAV28kUZ6GTpX+4pzHaDfmJNAP4StNXSLjM+3NfuhWslNHwCSquMVu9GwPmmt1XMMDiwXPLuZ+6QGqK0jDMo/1TgFi0xBMaeLCJkYGQhyBvQoL+uDL82ujSd7yT6Y/OzkTwAZiDZsZbk4s0Nlkaaw6fxzFt+anw/JCQUUr8cvwlvG6Fij+8Tz/F0PvppnUzHwlKbDlmCASt7JUGO/UWPjjW0TIzsDTtqj8BUmg+lC93M47Q"
+    "digest": "eb484e5b98cdbc188b7f1f9c7d0b9a417342ff854cfa9031bb6840d435f82381",
+    "signature": "F9w1YzQZY9FzGQYidifjYpGnCQ7WMTzQaaSaZudD/HwbgTKhl7wadvKydCY/dMqi+a6eIpugrDPQd669eF8wXhHlR7HmA7UldP7jXNNqY+b9sssHkun/A/j+/NmXx1KtbOv1huy/gYc8JV3h4W2/JJR8pemy1vKPv6GWWndFkChr892CbH8A1XqXoAI/aeN9c0Cy31BPclBXB1fScFw4FNW9nN0qV8J3uAoDVKwPysI8SqYfFOR57/Gn//twlexcR2I+oA91g9X5IquFJbhkTq0lfdeVv8r1648JzAgfTZ9tddTLUJ1KadJ15CE84oBiTgwm6T8iEGAXOpFeLFI/EYUsV6H0raAct1bUdnPYpikk2mWe0YnRjfOQYfsqmz2UNmN6CipjCcct8gaFt9B1pAhe9nNz4Sahyaul7+UwwrawXYVWn8NYeY/NUE/VPtX2poiziguvQBgUewH6UFiPsc96thlrHOXJ4LAG9LBAiK4tVMnQBw36vpGas5dPlDn7"
   }
 }

@@ -10,15 +10,24 @@ import { RegistrySettings } from './components/RegistrySettings';
 import { EngineVersions } from './components/EngineVersions';
 import { AddressBar } from './components/AddressBar';
 import { BrowserImportSettings } from './components/BrowserImportSettings';
+import { SavedPasswordFill } from './components/SavedPasswordFill';
+import {
+  SavedPasswordSavePrompt,
+  savePasswordOfferFailure,
+} from './components/SavedPasswordSavePrompt';
+import { SavedPasswordSettings } from './components/SavedPasswordSettings';
 import { ModelAlternatives } from './components/ModelAlternatives';
 import { TabStrip } from './components/TabStrip';
+import { useTabDrag } from './tab-drag';
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
@@ -29,7 +38,9 @@ import type {
   AIActivitySnapshot,
   AppUpdateSnapshot,
   BrowserCoreDataSnapshot,
+  BrowserReloadMode,
   BrowserWindowState,
+  RecentlyClosedTab,
   HuggingFaceCredentialStatus,
   HuggingFacePageActionState,
   LocalAIJobActivity,
@@ -38,13 +49,17 @@ import type {
   ModelManagerSnapshot,
   OrynSettingsSnapshot,
   TrustedInstalledModel,
+  TrustedLocalAIJob,
+  TrustedLocalAIOperation,
+  TrustedLocalAIRetryChooser,
   TrustedModelRemovalPreview,
   TrustedModelOperation,
 } from '../../shared/ipc';
 import { withRequestTimeout } from './request-timeout';
 import { ModelSubstitutes } from './components/ModelSubstitutes';
 import { TAB_SEARCH_SHORTCUT } from '../../shared/ipc';
-import { isOrynNewTabURL } from '../../shared/browser-urls';
+import { isOrynNewTabURL, normalizeBookmarkURL } from '../../shared/browser-urls';
+import { normalizeSavedLoginOrigin, type SavedLoginSaveOffer } from '../../shared/saved-logins';
 import { resolveBrowserChromeLayout } from '../../shared/chrome-layout';
 import { formatStorageSize as formatBytes } from '../../shared/format-storage-size';
 import { TAB_ISLAND_COLORS } from '../../shared/tab-island-colors';
@@ -66,19 +81,12 @@ import { ModelMemoryRequirements } from './components/ModelMemoryRequirements';
 
 type Panel = 'history' | 'bookmarks' | 'downloads' | 'site' | 'settings' | 'local-ai' | null;
 
-type TabMenuState = {
-  tabId: string;
+type ContextMenuPosition = {
   x: number;
   y: number;
 };
 
-type TabPointerDrag = {
-  tabId: string;
-  pointerId: number;
-  startX: number;
-  startY: number;
-  dragging: boolean;
-};
+type TabMenuState = ContextMenuPosition & { tabId?: string };
 
 const initialState: BrowserWindowState = {
   activeTabId: '',
@@ -182,9 +190,13 @@ export function BrowserChrome(): React.JSX.Element {
   const [data, setData] = useState(emptyData);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
+  const currentPanel = useRef(panel);
+  currentPanel.current = panel;
+  const panelInvoker = useRef<(() => void) | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [historyQuery, setHistoryQuery] = useState('');
   const [permissionPrompt, setPermissionPrompt] = useState<LocalAIPermissionPrompt | null>(null);
+  const [operationChooser, setOperationChooser] = useState<TrustedLocalAIRetryChooser | null>(null);
   const [chooserOpen, setChooserOpen] = useState(false);
   const [selectedModelKey, setSelectedModelKey] = useState('');
   const [rememberSiteChoice, setRememberSiteChoice] = useState(false);
@@ -197,28 +209,90 @@ export function BrowserChrome(): React.JSX.Element {
   const [aiActivity, setAIActivity] = useState<AIActivitySnapshot>(emptyAIActivity);
   const [appUpdate, setAppUpdate] = useState<AppUpdateSnapshot>(emptyAppUpdate);
   const [dismissedReadyVersion, setDismissedReadyVersion] = useState<string | null>(null);
+  const [appUpdateDetailsOpen, setAppUpdateDetailsOpen] = useState(false);
+  const [appUpdateStarting, setAppUpdateStarting] = useState(false);
+  const [appUpdateActionError, setAppUpdateActionError] = useState<string>();
+  const appUpdateDownloadPending = useRef(false);
   const [pageActionConfirmation, setPageActionConfirmation] = useState(false);
+  const [savedPasswordOffer, setSavedPasswordOffer] = useState<SavedLoginSaveOffer | null>(null);
+  const [savedPasswordResponse, setSavedPasswordResponse] = useState<{
+    offer: SavedLoginSaveOffer;
+    error?: string;
+  } | null>(null);
   const [persistentChromeHeight, setPersistentChromeHeight] = useState(112);
   const [tabSearchOpen, setTabSearchOpen] = useState(false);
   const [tabSearchQuery, setTabSearchQuery] = useState('');
+  const restoreTabSearchFocus = useRef(false);
   const [tabMenu, setTabMenu] = useState<TabMenuState | null>(null);
-  const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
-  const [dragOverIslandId, setDragOverIslandId] = useState<string | null>(null);
-  const [ungroupDropActive, setUngroupDropActive] = useState(false);
+  const tabMenuInvoker = useRef<HTMLElement | null>(null);
+  const [reloadMenu, setReloadMenu] = useState<ContextMenuPosition | null>(null);
+  const reloadButtonRef = useRef<HTMLButtonElement>(null);
+  const tabRowRef = useRef<HTMLDivElement>(null);
   const [islandColorPickerId, setIslandColorPickerId] = useState<string | null>(null);
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const onboardingDialogRef = useRef<HTMLElement>(null);
   const pageActionDialogRef = useRef<HTMLElement>(null);
   const islandColorDialogRef = useRef<HTMLElement>(null);
   const appUpdateDialogRef = useRef<HTMLElement>(null);
+  const appUpdateSettingsRef = useRef<HTMLElement>(null);
+  const appUpdateStatusRef = useRef<HTMLButtonElement>(null);
+  const browserMenuButtonRef = useRef<HTMLButtonElement>(null);
   const omniboxRef = useRef<HTMLInputElement>(null);
   const persistentChromeRef = useRef<HTMLDivElement>(null);
-  const tabPointerDragRef = useRef<TabPointerDrag | null>(null);
-  const suppressTabActivationRef = useRef<string | null>(null);
+  const tabOrder = useMemo(
+    () =>
+      JSON.stringify(
+        state.tabs.map(({ tabId, workspaceId, islandId, pinned }) => [
+          tabId,
+          workspaceId,
+          islandId,
+          pinned,
+        ]),
+      ),
+    [state.tabs],
+  );
+  const tabDrag = useTabDrag(state.privateMode, tabOrder, (tabId) => {
+    setWorkspaceMenuOpen(false);
+    setTabMenu(null);
+    setReloadMenu(null);
+    void window.browser.activateTab(tabId);
+  });
+  const dragPreview = tabDrag.preview;
+  const tabDragging = tabDrag.active;
   const chromeCaptureRef = useRef(false);
+  const appUpdateDisplayStatus = appUpdateActionError
+    ? 'error'
+    : appUpdateStarting
+      ? 'starting'
+      : appUpdate.status;
+  const appUpdateStatusLabel = updateStatusLabel(
+    appUpdateDisplayStatus,
+    appUpdate.progress?.percent,
+  );
   const showAppUpdateDialog =
-    appUpdate.status === 'available' ||
-    (appUpdate.status === 'ready' && appUpdate.candidate?.version !== dismissedReadyVersion);
+    Boolean(appUpdate.candidate) &&
+    (appUpdateDisplayStatus === 'available' ||
+      (appUpdateDisplayStatus === 'ready' &&
+        appUpdate.candidate?.version !== dismissedReadyVersion) ||
+      (appUpdateDetailsOpen && Boolean(appUpdateStatusLabel)));
+  const utilityPanelInteractive =
+    Boolean(panel) &&
+    !(
+      browserDialogOpen ||
+      menuOpen ||
+      permissionPrompt ||
+      operationChooser ||
+      pageActionConfirmation ||
+      tabSearchOpen ||
+      tabMenu ||
+      reloadMenu ||
+      tabDragging ||
+      islandColorPickerId ||
+      workspaceMenuOpen ||
+      suggestionsOpen ||
+      showAppUpdateDialog ||
+      !data.appearance.onboardingComplete
+    );
   chromeCaptureRef.current =
     browserDialogOpen ||
     Boolean(state.tabs.find((tab) => tab.tabId === state.activeTabId)?.crashed) ||
@@ -226,9 +300,12 @@ export function BrowserChrome(): React.JSX.Element {
     Boolean(panel) ||
     !data.appearance.onboardingComplete ||
     Boolean(permissionPrompt) ||
+    Boolean(operationChooser) ||
     pageActionConfirmation ||
     tabSearchOpen ||
     Boolean(tabMenu) ||
+    Boolean(reloadMenu) ||
+    tabDragging ||
     Boolean(islandColorPickerId) ||
     workspaceMenuOpen ||
     suggestionsOpen ||
@@ -237,6 +314,21 @@ export function BrowserChrome(): React.JSX.Element {
     () => state.tabs.find((tab) => tab.tabId === state.activeTabId),
     [state],
   );
+  const savedPasswordOrigin =
+    state.privateMode === false &&
+    activeTab?.connection?.state === 'secure' &&
+    !activeTab.isLoading &&
+    !activeTab.crashed
+      ? normalizeSavedLoginOrigin(activeTab.url)
+      : undefined;
+  const pendingSavedPasswordOffer = savedPasswordOffer ?? savedPasswordResponse?.offer;
+  const displayedSavedPasswordOffer =
+    !chromeCaptureRef.current &&
+    pendingSavedPasswordOffer?.tabId === state.activeTabId &&
+    pendingSavedPasswordOffer.origin === savedPasswordOrigin
+      ? pendingSavedPasswordOffer
+      : null;
+  chromeCaptureRef.current ||= Boolean(displayedSavedPasswordOffer);
   const rootBookmarks = data.bookmarks.filter(
     (bookmark) =>
       bookmark.kind === 'bookmark' &&
@@ -289,108 +381,60 @@ export function BrowserChrome(): React.JSX.Element {
         .join(' · ');
   const openTabMenu = (tabId: string, event: MouseEvent<HTMLElement>) => {
     event.preventDefault();
+    tabMenuInvoker.current = event.currentTarget.querySelector<HTMLElement>('.tab-activate');
     setTabMenu({ tabId, x: event.clientX, y: event.clientY });
   };
-  const tabDropTargetAtPoint = (x: number, y: number) => {
-    const element = document.elementFromPoint(x, y);
-    return {
-      tabId: element?.closest<HTMLElement>('[data-tab-id]')?.dataset.tabId ?? null,
-      islandId: element?.closest<HTMLElement>('[data-island-id]')?.dataset.islandId ?? null,
-      inTabStrip: Boolean(element?.closest('.tab-strip')),
-    };
-  };
-  const startTabDrag = (tabId: string, event: ReactPointerEvent<HTMLElement>) => {
-    if (event.button !== 0) return;
-    setTabMenu(null);
-    tabPointerDragRef.current = {
-      tabId,
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      dragging: false,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-  const moveTabDrag = (event: ReactPointerEvent<HTMLElement>) => {
-    const drag = tabPointerDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    if (!drag.dragging && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6)
-      return;
-    if (!drag.dragging) {
-      drag.dragging = true;
-      setDraggedTabId(drag.tabId);
-    }
-    event.preventDefault();
-    const target = tabDropTargetAtPoint(event.clientX, event.clientY);
-    const sourceTab = state.tabs.find((tab) => tab.tabId === drag.tabId);
-    setDragOverIslandId(target.islandId);
-    setUngroupDropActive(Boolean(sourceTab?.islandId && target.inTabStrip && !target.islandId));
-  };
-  const finishTabDrag = (event: ReactPointerEvent<HTMLElement>) => {
-    const drag = tabPointerDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    tabPointerDragRef.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    if (drag.dragging) {
-      event.preventDefault();
-      suppressTabActivationRef.current = drag.tabId;
-      window.setTimeout(() => {
-        if (suppressTabActivationRef.current === drag.tabId)
-          suppressTabActivationRef.current = null;
-      }, 0);
-      const target = tabDropTargetAtPoint(event.clientX, event.clientY);
-      const sourceTab = state.tabs.find((tab) => tab.tabId === drag.tabId);
-      if (target.tabId && target.tabId !== drag.tabId) {
-        void window.browser.updateBrowserExperience({
-          type: 'tab-reorder',
-          tabId: drag.tabId,
-          beforeTabId: target.tabId,
-        });
-      } else if (target.islandId && sourceTab?.islandId !== target.islandId) {
-        void window.browser.updateBrowserExperience({
-          type: 'tab-move-island',
-          tabId: drag.tabId,
-          islandId: target.islandId,
-        });
-      } else if (target.inTabStrip && sourceTab?.islandId && !target.islandId) {
-        void window.browser.updateBrowserExperience({ type: 'tab-move-island', tabId: drag.tabId });
-      }
-    } else {
-      // Pointer capture keeps drag tracking reliable. Activate at pointer release so
-      // the primary-pointer path does not depend on a later synthesized click; the
-      // button onClick remains for keyboard and synthetic activation.
-      activateTab(drag.tabId);
-    }
-    setDraggedTabId(null);
-    setDragOverIslandId(null);
-    setUngroupDropActive(false);
-  };
-  const cancelTabDrag = (event: ReactPointerEvent<HTMLElement>) => {
-    if (tabPointerDragRef.current?.pointerId !== event.pointerId) return;
-    tabPointerDragRef.current = null;
-    setDraggedTabId(null);
-    setDragOverIslandId(null);
-    setUngroupDropActive(false);
-  };
-  const activateTab = (tabId: string) => {
-    if (suppressTabActivationRef.current === tabId) {
-      suppressTabActivationRef.current = null;
-      return;
-    }
+  const openTabBarMenu = (row: HTMLDivElement, x: number, y: number) => {
+    tabMenuInvoker.current = row;
+    setMenuOpen(false);
     setWorkspaceMenuOpen(false);
-    setTabMenu(null);
-    void window.browser.activateTab(tabId);
+    setSuggestionsOpen(false);
+    setPanel(null);
+    setTabMenu({ x, y });
   };
+  const dismissTabMenu = (restoreFocus = false) => {
+    setTabMenu(null);
+    if (restoreFocus) tabMenuInvoker.current?.focus({ preventScroll: true });
+  };
+  const openReloadMenu = (x: number, y: number) => {
+    setMenuOpen(false);
+    setWorkspaceMenuOpen(false);
+    setSuggestionsOpen(false);
+    setTabMenu(null);
+    setReloadMenu({ x, y });
+  };
+  const dismissReloadMenu = (restoreFocus = false) => {
+    setReloadMenu(null);
+    if (restoreFocus) reloadButtonRef.current?.focus({ preventScroll: true });
+  };
+  const draggedTab = state.tabs.find((tab) => tab.tabId === dragPreview?.tabId);
   useFocusTrap(!data.appearance.onboardingComplete, onboardingDialogRef);
   useFocusTrap(pageActionConfirmation, pageActionDialogRef, () => setPageActionConfirmation(false));
   useFocusTrap(Boolean(islandColorPickerId), islandColorDialogRef, () =>
     setIslandColorPickerId(null),
   );
-  useFocusTrap(showAppUpdateDialog, appUpdateDialogRef);
+  useFocusTrap(showAppUpdateDialog, appUpdateDialogRef, () => {
+    if (appUpdateDisplayStatus === 'available' && appUpdate.candidate) {
+      void window.browser.deferAppUpdate(appUpdate.candidate.version).then(setAppUpdate);
+    } else {
+      dismissAppUpdateDetails();
+    }
+  });
 
   const refreshData = () => window.browser.getBrowserData().then(setData);
+
+  const openTabSearch = () => {
+    setTabSearchOpen(true);
+    setMenuOpen(false);
+    setTabMenu(null);
+    setReloadMenu(null);
+  };
+
+  const closeTabSearch = (restoreFocus = true) => {
+    restoreTabSearchFocus.current = restoreFocus;
+    setTabSearchOpen(false);
+    if (!restoreFocus) void window.browser.closeTabSearch?.(false);
+  };
 
   useEffect(() => {
     void window.browser.getState().then((next) => {
@@ -402,7 +446,17 @@ export function BrowserChrome(): React.JSX.Element {
       }
     });
     void refreshData();
-    void window.browser.getAppUpdate().then(setAppUpdate);
+    let updateReceived = false;
+    const stopAppUpdates = window.browser.onAppUpdateStateChanged((snapshot) => {
+      updateReceived = true;
+      setAppUpdate(snapshot);
+      setAppUpdateActionError(undefined);
+      if (['downloading', 'ready', 'error', 'cancelled'].includes(snapshot.status))
+        setAppUpdateStarting(false);
+    });
+    void window.browser.getAppUpdate().then((snapshot) => {
+      if (!updateReceived) setAppUpdate(snapshot);
+    });
     const stopAuthentication = window.browser.onAuthenticationRequest((request) => {
       void requestCredentials(request.target)
         .then((credentials) => window.browser.respondAuthentication(request.id, credentials))
@@ -415,19 +469,28 @@ export function BrowserChrome(): React.JSX.Element {
     const stopDataListener = window.browser.onBrowserDataChanged(() => {
       void refreshData();
     });
+    const stopSaveOfferListener = window.browser.onSavedLoginSaveOfferChanged((offer) => {
+      setSavedPasswordOffer(offer);
+      if (offer)
+        setSavedPasswordResponse((current) => (current?.offer.id === offer.id ? current : null));
+    });
     const stopFocusListener = window.browser.onFocusOmnibox(() => {
       omniboxRef.current?.focus();
       omniboxRef.current?.select();
     });
-    const stopTabSearchListener = window.browser.onOpenTabSearch(() => {
-      setPanel(null);
-      setTabSearchOpen(true);
-      setMenuOpen(false);
-    });
-    const stopPanelListener = window.browser.onOpenPanel((nextPanel) => {
+    const stopTabSearchListener = window.browser.onOpenTabSearch(openTabSearch);
+    const stopPanelListener = window.browser.onOpenPanel((nextPanel, fromSidebar) => {
       if (privateModeRef.current && nextPanel === 'local-ai') return;
+      if (nextPanel !== null) {
+        panelInvoker.current = fromSidebar
+          ? () => {
+              void window.browser.focusSidebar();
+            }
+          : () => browserMenuButtonRef.current?.focus();
+        if (currentPanel.current === nextPanel) panelInvoker.current();
+      }
       setPanel((current) => (nextPanel !== null && current === nextPanel ? null : nextPanel));
-      setTabSearchOpen(false);
+      closeTabSearch(false);
       setMenuOpen(false);
     });
     const stopPermissionListener = window.browser.onLocalAIPermissionPrompt((prompt) => {
@@ -442,6 +505,7 @@ export function BrowserChrome(): React.JSX.Element {
         setPermissionPrompt((current) => (current?.promptId === promptId ? null : current));
       },
     );
+    const stopOperationChooser = window.browser.onLocalAIOperationChooser?.(setOperationChooser);
     const stopJobActivityListener = window.browser.onLocalAIJobActivityChanged((activity) => {
       if (privateModeRef.current !== false) return;
       setJobActivity(activity);
@@ -451,16 +515,17 @@ export function BrowserChrome(): React.JSX.Element {
       if (privateModeRef.current !== false) return;
       setModelOperations((current) => mergeModelOperation(current, operation));
     });
-    const stopAppUpdates = window.browser.onAppUpdateStateChanged(setAppUpdate);
     return () => {
       stopAuthentication();
       stopStateListener();
       stopDataListener();
+      stopSaveOfferListener();
       stopFocusListener();
       stopTabSearchListener();
       stopPanelListener();
       stopPermissionListener();
       stopPermissionCancellationListener();
+      stopOperationChooser?.();
       stopJobActivityListener();
       stopModelOperations();
       stopAppUpdates();
@@ -479,12 +544,13 @@ export function BrowserChrome(): React.JSX.Element {
   useEffect(() => {
     void refreshData();
     setPageActionConfirmation(false);
+    setReloadMenu(null);
   }, [state.activeTabId, activeTab?.url]);
 
   useLayoutEffect(() => {
     const measure = () => {
       const contentHeight = Math.min(
-        160,
+        4096,
         Math.max(80, Math.ceil(persistentChromeRef.current?.getBoundingClientRect().height ?? 0)),
       );
       const overlayBottom = Math.max(
@@ -494,28 +560,19 @@ export function BrowserChrome(): React.JSX.Element {
         ),
       );
       setPersistentChromeHeight((current) => (current === contentHeight ? current : contentHeight));
-      void window.browser.setChromeLayout(
+      const layout = window.browser.setChromeLayout(
         resolveBrowserChromeLayout({
           contentHeight,
           overlayBottom,
           captureWindow: chromeCaptureRef.current,
-          sidebarInteractive:
-            Boolean(panel) &&
-            !(
-              browserDialogOpen ||
-              menuOpen ||
-              permissionPrompt ||
-              pageActionConfirmation ||
-              tabSearchOpen ||
-              tabMenu ||
-              islandColorPickerId ||
-              workspaceMenuOpen ||
-              suggestionsOpen ||
-              showAppUpdateDialog ||
-              !data.appearance.onboardingComplete
-            ),
+          sidebarInteractive: utilityPanelInteractive,
         }),
       );
+      if (!tabSearchOpen && restoreTabSearchFocus.current) {
+        restoreTabSearchFocus.current = false;
+        // The website or sidebar can regain native focus once Chrome's modal bounds have cleared.
+        void layout.then(() => window.browser.closeTabSearch?.(true)).catch(() => undefined);
+      }
     };
     // Native overlay bounds must be published during the commit. Occluded views
     // can pause animation/resize callbacks until after those bounds expand.
@@ -534,6 +591,7 @@ export function BrowserChrome(): React.JSX.Element {
     };
   }, [
     browserDialogOpen,
+    displayedSavedPasswordOffer,
     activeTab?.crashed,
     data.appearance.density,
     data.appearance.onboardingComplete,
@@ -541,14 +599,18 @@ export function BrowserChrome(): React.JSX.Element {
     menuOpen,
     panel,
     permissionPrompt,
+    operationChooser,
     pageActionConfirmation,
     tabSearchOpen,
     tabMenu,
+    reloadMenu,
+    tabDragging,
     islandColorPickerId,
     workspaceMenuOpen,
     suggestionsOpen,
-    appUpdate.status,
+    appUpdateDisplayStatus,
     showAppUpdateDialog,
+    utilityPanelInteractive,
   ]);
 
   useEffect(() => {
@@ -572,23 +634,75 @@ export function BrowserChrome(): React.JSX.Element {
       const primaryModifier = isMacOS() ? event.metaKey : event.ctrlKey;
       if (primaryModifier && event.shiftKey && event.code === 'KeyA') {
         event.preventDefault();
-        setTabSearchOpen(true);
+        openTabSearch();
       }
       if (event.key === 'Escape') {
         setTabMenu(null);
+        setReloadMenu(null);
         setIslandColorPickerId(null);
         setWorkspaceMenuOpen(false);
-        setTabSearchOpen(false);
       }
     };
     window.addEventListener('keydown', handleShortcut);
     return () => window.removeEventListener('keydown', handleShortcut);
   }, []);
 
-  const selectPanel = (next: Exclude<Panel, null>) => {
+  const selectPanel = (
+    next: Exclude<Panel, null>,
+    invoker: HTMLElement | null = browserMenuButtonRef.current,
+  ) => {
     if (state.privateMode && next === 'local-ai') return;
+    panelInvoker.current = () => {
+      (invoker?.isConnected ? invoker : browserMenuButtonRef.current)?.focus();
+    };
     setPanel((current) => (current === next ? null : next));
     setMenuOpen(false);
+  };
+  const closePanel = () => {
+    setPanel(null);
+    panelInvoker.current?.();
+  };
+  const openUpdateSettings = () => {
+    panelInvoker.current = () =>
+      (appUpdateStatusRef.current ?? browserMenuButtonRef.current)?.focus();
+    setPanel('settings');
+    setMenuOpen(false);
+    requestAnimationFrame(() => appUpdateSettingsRef.current?.focus());
+  };
+
+  const showAppUpdateDetails = () => {
+    setMenuOpen(false);
+    setAppUpdateDetailsOpen(true);
+  };
+
+  const dismissAppUpdateDetails = () => {
+    setAppUpdateDetailsOpen(false);
+    if (appUpdate.status === 'ready' && appUpdate.candidate)
+      setDismissedReadyVersion(appUpdate.candidate.version);
+    requestAnimationFrame(() =>
+      (appUpdateStatusRef.current ?? browserMenuButtonRef.current)?.focus(),
+    );
+  };
+
+  const downloadUpdate = (allowSkipped = false, inDialog = false) => {
+    const candidate = appUpdate.candidate;
+    if (!candidate?.approvalId || appUpdateDownloadPending.current) return;
+    appUpdateDownloadPending.current = true;
+    setAppUpdateActionError(undefined);
+    setAppUpdateStarting(true);
+    if (inDialog) setAppUpdateDetailsOpen(true);
+    void window.browser
+      .downloadAppUpdate(candidate.version, allowSkipped, candidate.approvalId)
+      .then(setAppUpdate)
+      .catch(() =>
+        setAppUpdateActionError(
+          'Oryn could not start this update. Check for updates and try again.',
+        ),
+      )
+      .finally(() => {
+        appUpdateDownloadPending.current = false;
+        setAppUpdateStarting(false);
+      });
   };
 
   const toggleBookmark = async () => {
@@ -599,6 +713,29 @@ export function BrowserChrome(): React.JSX.Element {
       await window.browser.addBookmark(activeTab.title || activeTab.url, activeTab.url);
     }
     await refreshData();
+  };
+
+  const savePassword = async (offer: SavedLoginSaveOffer) => {
+    setSavedPasswordResponse({ offer });
+    try {
+      await window.browser.respondToSavedLoginSaveOffer(offer.id, 'save');
+      setSavedPasswordResponse((current) => (current?.offer.id === offer.id ? null : current));
+    } catch (error) {
+      setSavedPasswordResponse((current) =>
+        current?.offer.id === offer.id
+          ? { offer, error: savePasswordOfferFailure(error) }
+          : current,
+      );
+    } finally {
+      setSavedPasswordOffer((current) => (current?.id === offer.id ? null : current));
+    }
+  };
+
+  const dismissPasswordOffer = (offer: SavedLoginSaveOffer) => {
+    setSavedPasswordOffer((current) => (current?.id === offer.id ? null : current));
+    setSavedPasswordResponse((current) => (current?.offer.id === offer.id ? null : current));
+    if (savedPasswordOffer?.id === offer.id)
+      void window.browser.respondToSavedLoginSaveOffer(offer.id, 'dismiss').catch(() => undefined);
   };
 
   return (
@@ -612,6 +749,23 @@ export function BrowserChrome(): React.JSX.Element {
       }
     >
       <BrowserDialog />
+      {displayedSavedPasswordOffer && (
+        <SavedPasswordSavePrompt
+          key={displayedSavedPasswordOffer.id}
+          offer={displayedSavedPasswordOffer}
+          saving={
+            savedPasswordResponse?.offer.id === displayedSavedPasswordOffer.id &&
+            !savedPasswordResponse.error
+          }
+          error={
+            savedPasswordResponse?.offer.id === displayedSavedPasswordOffer.id
+              ? savedPasswordResponse.error
+              : undefined
+          }
+          onSave={() => void savePassword(displayedSavedPasswordOffer)}
+          onDismiss={() => dismissPasswordOffer(displayedSavedPasswordOffer)}
+        />
+      )}
       {activeTab?.crashed && (
         <section className="browser-input-dialog" role="alert" data-trusted-overlay="true">
           <h2>This page stopped responding</h2>
@@ -627,7 +781,44 @@ export function BrowserChrome(): React.JSX.Element {
         </p>
       ) : null}
       <div ref={persistentChromeRef} className="persistent-chrome">
-        <div className="tab-row">
+        <div
+          ref={tabRowRef}
+          className="tab-row"
+          role="group"
+          aria-label="Tab bar"
+          aria-haspopup="menu"
+          aria-expanded={Boolean(tabMenu && !tabMenu.tabId)}
+          aria-keyshortcuts="Shift+F10"
+          tabIndex={0}
+          onContextMenu={(event) => {
+            if (
+              event.defaultPrevented ||
+              tabDragging ||
+              !(event.target instanceof Element) ||
+              event.target.closest(
+                '[data-tab-id], button, a, [role="menu"], .popover-dismiss-layer',
+              )
+            )
+              return;
+            const row = event.currentTarget;
+            const bounds = row.getBoundingClientRect();
+            if (event.clientY < bounds.top || event.clientY >= bounds.bottom) return;
+            event.preventDefault();
+            openTabBarMenu(row, event.clientX, event.clientY);
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.target !== event.currentTarget ||
+              tabDragging ||
+              (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))
+            )
+              return;
+            event.preventDefault();
+            const row = event.currentTarget;
+            const bounds = row.getBoundingClientRect();
+            openTabBarMenu(row, bounds.left + 8, bounds.bottom);
+          }}
+        >
           <button
             type="button"
             className="workspace-chip"
@@ -659,7 +850,7 @@ export function BrowserChrome(): React.JSX.Element {
           <TabStrip
             activeTabId={state.activeTabId}
             activeCollapsedIslandId={activeCollapsedIslandId}
-            ungroupDropActive={ungroupDropActive}
+            tabDragging={tabDragging}
             unpinnedTabCount={expandedTabCount}
             pinnedTabCount={pinnedTabs.length}
             islandCount={visibleIslands.length}
@@ -667,7 +858,8 @@ export function BrowserChrome(): React.JSX.Element {
             {pinnedTabs.map((tab) => (
               <div
                 key={tab.tabId}
-                className={`tab pinned ${tab.tabId === state.activeTabId ? 'active' : ''}`}
+                className={`tab pinned ${tab.tabId === state.activeTabId ? 'active' : ''} ${draggedTab?.tabId === tab.tabId ? 'dragging' : ''}`}
+                data-tab-id={tab.tabId}
                 onContextMenu={(event) => openTabMenu(tab.tabId, event)}
               >
                 <button
@@ -676,11 +868,8 @@ export function BrowserChrome(): React.JSX.Element {
                   aria-label={tabAccessibleName(tab)}
                   aria-selected={tab.tabId === state.activeTabId}
                   title={tab.title || tab.url}
-                  onPointerDown={(event) => startTabDrag(tab.tabId, event)}
-                  onPointerMove={moveTabDrag}
-                  onPointerUp={finishTabDrag}
-                  onPointerCancel={cancelTabDrag}
-                  onClick={() => activateTab(tab.tabId)}
+                  onPointerDown={(event) => tabDrag.start(tab.tabId, event)}
+                  onClick={() => tabDrag.activate(tab.tabId)}
                 >
                   <TabFavicon tab={tab} />
                   <span className="tab-title">
@@ -701,7 +890,7 @@ export function BrowserChrome(): React.JSX.Element {
               const islandTabs = island.tabs;
               return (
                 <div
-                  className={`tab-island ${island.collapsed ? 'collapsed' : ''} ${dragOverIslandId === island.islandId ? 'drag-over' : ''}`}
+                  className={`tab-island ${island.collapsed ? 'collapsed' : ''} ${dragPreview?.slot?.islandId === island.islandId ? 'drag-over' : ''}`}
                   key={island.islandId}
                   data-island-id={island.islandId}
                   data-active-island={activeCollapsedIslandId === island.islandId || undefined}
@@ -819,13 +1008,10 @@ export function BrowserChrome(): React.JSX.Element {
                         key={tab.tabId}
                         tab={tab}
                         active={tab.tabId === state.activeTabId}
-                        dragging={draggedTabId === tab.tabId}
+                        dragging={draggedTab?.tabId === tab.tabId}
                         openMenu={(event) => openTabMenu(tab.tabId, event)}
-                        startDrag={(event) => startTabDrag(tab.tabId, event)}
-                        moveDrag={moveTabDrag}
-                        finishDrag={finishTabDrag}
-                        cancelDrag={cancelTabDrag}
-                        activate={() => activateTab(tab.tabId)}
+                        startDrag={(event) => tabDrag.start(tab.tabId, event)}
+                        activate={() => tabDrag.activate(tab.tabId)}
                       />
                     ))}
                 </div>
@@ -836,16 +1022,43 @@ export function BrowserChrome(): React.JSX.Element {
                 key={tab.tabId}
                 tab={tab}
                 active={tab.tabId === state.activeTabId}
-                dragging={draggedTabId === tab.tabId}
+                dragging={draggedTab?.tabId === tab.tabId}
                 openMenu={(event) => openTabMenu(tab.tabId, event)}
-                startDrag={(event) => startTabDrag(tab.tabId, event)}
-                moveDrag={moveTabDrag}
-                finishDrag={finishTabDrag}
-                cancelDrag={cancelTabDrag}
-                activate={() => activateTab(tab.tabId)}
+                startDrag={(event) => tabDrag.start(tab.tabId, event)}
+                activate={() => tabDrag.activate(tab.tabId)}
               />
             ))}
           </TabStrip>
+          {dragPreview && draggedTab && (
+            <div className="tab-drag-feedback" aria-hidden="true">
+              {dragPreview.slot && (
+                <span
+                  className="tab-drop-slot"
+                  data-before-tab={dragPreview.slot.beforeTabId}
+                  data-after-tab={dragPreview.slot.afterTabId}
+                  style={{
+                    left: dragPreview.slot.x,
+                    top: dragPreview.slot.y,
+                    height: dragPreview.slot.height,
+                  }}
+                />
+              )}
+              <span
+                className={`tab-drag-preview${dragPreview.compact ? ' compact' : ''}${draggedTab.tabId === state.activeTabId ? ' active' : ''}`}
+                data-dragged-tab={draggedTab.tabId}
+                style={{
+                  transform: `translate(${dragPreview.x}px, ${dragPreview.y}px)`,
+                  width: dragPreview.width,
+                  height: dragPreview.height,
+                }}
+              >
+                <TabFavicon tab={draggedTab} />
+                {!dragPreview.compact && (
+                  <span className="tab-title">{draggedTab.title || 'New tab'}</span>
+                )}
+              </span>
+            </div>
+          )}
           <div className="tab-row-actions">
             <IconButton
               className="new-tab-button"
@@ -857,7 +1070,10 @@ export function BrowserChrome(): React.JSX.Element {
               className="tab-search-button"
               icon="search"
               label="Search tabs"
-              onClick={() => setTabSearchOpen(true)}
+              onClick={(event) => {
+                event.currentTarget.focus();
+                openTabSearch();
+              }}
             />
           </div>
           <button
@@ -865,10 +1081,11 @@ export function BrowserChrome(): React.JSX.Element {
             className={`engine-status ${state.privateMode ? 'private' : `${state.engineState} pressure-${state.memoryPressure}`}`}
             aria-live="polite"
             aria-label={state.privateMode ? 'Private browsing' : 'Local AI activity'}
+            aria-haspopup={state.privateMode ? undefined : 'dialog'}
             aria-expanded={panel === 'local-ai'}
             title={engineStatusLabel}
-            onClick={() => {
-              if (!state.privateMode) selectPanel('local-ai');
+            onClick={(event) => {
+              if (!state.privateMode) selectPanel('local-ai', event.currentTarget);
             }}
           >
             {!state.privateMode && <span className="status-dot" aria-hidden="true" />}
@@ -893,12 +1110,31 @@ export function BrowserChrome(): React.JSX.Element {
             onClick={() => void window.browser.forward()}
           />
           <IconButton
+            ref={reloadButtonRef}
             className="toolbar-button"
             icon={activeTab?.isLoading ? 'close' : 'refresh'}
             label={activeTab?.isLoading ? 'Stop' : 'Reload'}
+            aria-haspopup="menu"
+            aria-expanded={reloadMenu !== null}
+            aria-keyshortcuts="Shift+F10"
             onClick={() =>
               void (activeTab?.isLoading ? window.browser.stop() : window.browser.reload())
             }
+            onContextMenu={(event) => {
+              event.preventDefault();
+              const { left, bottom } = event.currentTarget.getBoundingClientRect();
+              const pointerPosition = event.clientX !== 0 || event.clientY !== 0;
+              openReloadMenu(
+                pointerPosition ? event.clientX : left,
+                pointerPosition ? event.clientY : bottom,
+              );
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+              event.preventDefault();
+              const { left, bottom } = event.currentTarget.getBoundingClientRect();
+              openReloadMenu(left, bottom);
+            }}
           />
           <AddressBar
             activeTabId={state.activeTabId}
@@ -917,7 +1153,9 @@ export function BrowserChrome(): React.JSX.Element {
                   className="site-control"
                   icon="globe"
                   label="Site controls"
-                  onClick={() => selectPanel('site')}
+                  aria-haspopup="dialog"
+                  aria-expanded={panel === 'site'}
+                  onClick={(event) => selectPanel('site', event.currentTarget)}
                 />
                 <span className="connection-label" title={activeTab?.connection?.reason}>
                   {connectionStateLabel(activeTab?.connection?.state)}
@@ -927,7 +1165,8 @@ export function BrowserChrome(): React.JSX.Element {
                     type="button"
                     className="capture-access-indicator"
                     aria-label={`This page can use ${activeTab!.captureAccess!.join(', ')}`}
-                    onClick={() => selectPanel('site')}
+                    aria-haspopup="dialog"
+                    onClick={(event) => selectPanel('site', event.currentTarget)}
                   >
                     ●
                   </button>
@@ -945,11 +1184,19 @@ export function BrowserChrome(): React.JSX.Element {
               />
             }
           />
+          {savedPasswordOrigin && activeTab && (
+            <SavedPasswordFill
+              key={`${activeTab.tabId}:${activeTab.webContentsId}:${activeTab.url}`}
+              origin={savedPasswordOrigin}
+            />
+          )}
           <IconButton
             className="toolbar-button"
             icon="download"
             label="Downloads"
-            onClick={() => selectPanel('downloads')}
+            aria-haspopup="dialog"
+            aria-expanded={panel === 'downloads'}
+            onClick={(event) => selectPanel('downloads', event.currentTarget)}
           />
           {state.huggingFacePageAction && (
             <Button
@@ -989,10 +1236,34 @@ export function BrowserChrome(): React.JSX.Element {
               {huggingFacePageActionLabel(state.huggingFacePageAction)}
             </Button>
           )}
+          {appUpdate.candidate && appUpdateStatusLabel && (
+            <Button
+              ref={appUpdateStatusRef}
+              className="app-update-status-button"
+              size="sm"
+              icon={appUpdateDisplayStatus === 'error' ? 'alert' : 'download'}
+              aria-label={appUpdateStatusLabel}
+              aria-haspopup="dialog"
+              aria-expanded={showAppUpdateDialog}
+              title={appUpdateStatusLabel}
+              onClick={showAppUpdateDetails}
+            >
+              <span className="app-update-status-caption">{appUpdateStatusLabel}</span>
+              {appUpdateDisplayStatus === 'downloading' &&
+                appUpdate.progress &&
+                appUpdate.progress.percent < 100 && (
+                  <span className="app-update-status-percent">
+                    {Math.floor(appUpdate.progress.percent)}%
+                  </span>
+                )}
+            </Button>
+          )}
           <IconButton
+            ref={browserMenuButtonRef}
             className="toolbar-button"
             icon="menu"
             label="Browser menu"
+            aria-haspopup="menu"
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((open) => !open)}
           />
@@ -1001,6 +1272,8 @@ export function BrowserChrome(): React.JSX.Element {
               <PopoverDismissLayer onDismiss={() => setMenuOpen(false)} />
               <BrowserMenu
                 state={state}
+                updateStatusLabel={appUpdate.candidate ? appUpdateStatusLabel : undefined}
+                onShowUpdateStatus={showAppUpdateDetails}
                 onClose={() => setMenuOpen(false)}
                 onSelect={selectPanel}
                 onFind={() => {
@@ -1008,8 +1281,7 @@ export function BrowserChrome(): React.JSX.Element {
                   void window.browser.showFindInPage();
                 }}
                 onCheckUpdates={() => {
-                  setPanel('settings');
-                  setMenuOpen(false);
+                  openUpdateSettings();
                   void window.browser.checkForAppUpdate().then(setAppUpdate);
                 }}
               />
@@ -1036,10 +1308,35 @@ export function BrowserChrome(): React.JSX.Element {
         )}
       </div>
 
+      {reloadMenu && (
+        <>
+          <PopoverDismissLayer onDismiss={() => dismissReloadMenu()} />
+          <ReloadContextMenu menu={reloadMenu} close={dismissReloadMenu} />
+        </>
+      )}
+
       {tabMenu && (
         <>
           <PopoverDismissLayer onDismiss={() => setTabMenu(null)} />
-          <TabContextMenu menu={tabMenu} state={state} close={() => setTabMenu(null)} />
+          <TabContextMenu
+            menu={tabMenu}
+            state={state}
+            close={dismissTabMenu}
+            onBookmarkTabs={async () => {
+              const title = await requestText('Bookmark all tabs', 'Saved tabs');
+              if (!title) return;
+              try {
+                await window.browser.updateBookmarks({ type: 'save-all-tabs', title });
+                selectPanel('bookmarks', tabRowRef.current);
+              } catch {
+                await requestChoice('Oryn could not bookmark the open tabs.', [
+                  { label: 'Close', value: 'close' },
+                ]);
+              }
+            }}
+            onSearchTabs={openTabSearch}
+            onLocalAI={() => selectPanel('local-ai', tabRowRef.current)}
+          />
         </>
       )}
 
@@ -1056,7 +1353,7 @@ export function BrowserChrome(): React.JSX.Element {
           state={state}
           query={tabSearchQuery}
           setQuery={setTabSearchQuery}
-          close={() => setTabSearchOpen(false)}
+          close={closeTabSearch}
         />
       )}
 
@@ -1202,7 +1499,12 @@ export function BrowserChrome(): React.JSX.Element {
           refreshData={refreshData}
           appUpdate={appUpdate}
           setAppUpdate={setAppUpdate}
-          close={() => setPanel(null)}
+          appUpdateDisplayStatus={appUpdateDisplayStatus}
+          appUpdateActionError={appUpdateActionError}
+          appUpdateSettingsRef={appUpdateSettingsRef}
+          downloadUpdate={downloadUpdate}
+          interactive={utilityPanelInteractive}
+          close={closePanel}
         />
       )}
       {showAppUpdateDialog && appUpdate.candidate && (
@@ -1210,8 +1512,11 @@ export function BrowserChrome(): React.JSX.Element {
           dialogRef={appUpdateDialogRef}
           update={appUpdate}
           setUpdate={setAppUpdate}
-          later={() => setDismissedReadyVersion(appUpdate.candidate!.version)}
-          openSettings={() => setPanel('settings')}
+          status={appUpdateDisplayStatus}
+          actionError={appUpdateActionError}
+          downloadUpdate={() => downloadUpdate(false, true)}
+          later={dismissAppUpdateDetails}
+          openSettings={openUpdateSettings}
         />
       )}
       {panel === 'local-ai' && (
@@ -1234,7 +1539,16 @@ export function BrowserChrome(): React.JSX.Element {
               appearance: { ...current.appearance, onboardingComplete: false },
             }))
           }
-          close={() => setPanel(null)}
+          interactive={utilityPanelInteractive}
+          close={closePanel}
+        />
+      )}
+      {operationChooser && !permissionPrompt && (
+        <LocalAIOperationChooser
+          key={`${operationChooser.id}:${operationChooser.attempt}`}
+          chooser={operationChooser}
+          operation={jobActivity.operations?.find((item) => item.id === operationChooser.id)}
+          close={() => setOperationChooser(null)}
         />
       )}
       {permissionPrompt && (
@@ -1456,58 +1770,36 @@ function LocalAIPermissionDialog({
             </p>
           </div>
         )}
-        {chooserOpen && (
-          <div className="model-chooser" aria-label="Choose model">
-            {prompt.candidates.map((candidate) => (
-              <label
-                className={selectedModelKey === modelIdentityKey(candidate.model) ? 'selected' : ''}
-                key={modelIdentityKey(candidate.model)}
-              >
-                <input
-                  type="radio"
-                  name="model-choice"
-                  value={modelIdentityKey(candidate.model)}
-                  checked={selectedModelKey === modelIdentityKey(candidate.model)}
-                  disabled={!candidate.executable || !candidate.securityAllowed}
-                  onChange={() => setSelectedModelKey(modelIdentityKey(candidate.model))}
-                />
-                <span>
-                  <strong>{candidate.model.repository}</strong>
-                  <small className="candidate-status">
-                    {candidateAvailabilityLabel(candidate)}
-                    {' · '}
-                    {candidate.installed ? 'Installed' : 'Download required'}
-                  </small>
-                </span>
-              </label>
-            ))}
-            <label className="remember-choice">
-              <input
-                type="checkbox"
-                checked={rememberSiteChoice}
-                onChange={(event) => setRememberSiteChoice(event.target.checked)}
-              />
-              Remember for {prompt.origin} / {prompt.role}
-            </label>
-          </div>
+        {chooserOpen && !prompt.lockedModel && (
+          <LocalAIModelChoices
+            candidates={prompt.candidates}
+            selectedKey={selectedModelKey}
+            select={setSelectedModelKey}
+            remember={rememberSiteChoice}
+            setRemember={setRememberSiteChoice}
+          />
         )}
         <p className="local-execution-note">
           <Icon name="cpu" /> This model runs on your computer.
         </p>
         <div className="permission-actions">
-          <Button
-            variant="ghost"
-            icon="models"
-            autoFocus
-            onClick={() => {
-              const next = !chooserOpen;
-              setChooserOpen(next);
-              if (next) void window.browser.openLocalAIModelChooser(prompt.promptId);
-            }}
-          >
-            Choose model
+          {!prompt.lockedModel && (
+            <Button
+              variant="ghost"
+              icon="models"
+              autoFocus
+              onClick={() => {
+                const next = !chooserOpen;
+                setChooserOpen(next);
+                if (next) void window.browser.openLocalAIModelChooser(prompt.promptId);
+              }}
+            >
+              Choose model
+            </Button>
+          )}
+          <Button autoFocus={prompt.lockedModel} onClick={() => respond('deny')}>
+            Deny once
           </Button>
-          <Button onClick={() => respond('deny')}>Deny once</Button>
           <Button
             disabled={!selected?.executable || !selected.securityAllowed}
             onClick={() => respond('allow-once')}
@@ -1527,6 +1819,147 @@ function LocalAIPermissionDialog({
               {trustRequired ? 'Trust for this site' : 'Always allow'}
             </Button>
           )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function LocalAIModelChoices({
+  candidates,
+  selectedKey,
+  select,
+  remember,
+  setRemember,
+}: {
+  candidates: LocalAIPermissionPrompt['candidates'];
+  selectedKey: string;
+  select: (key: string) => void;
+  remember: boolean;
+  setRemember: (remember: boolean) => void;
+}) {
+  return (
+    <div className="model-chooser" role="group" aria-label="Choose model">
+      {candidates.map((candidate) => {
+        const key = modelIdentityKey(candidate.model);
+        return (
+          <label className={selectedKey === key ? 'selected' : ''} key={key}>
+            <input
+              type="radio"
+              name="model-choice"
+              value={key}
+              checked={selectedKey === key}
+              disabled={!candidate.executable || !candidate.securityAllowed}
+              onChange={() => select(key)}
+            />
+            <span>
+              <strong>{candidate.model.repository}</strong>
+              <small className="candidate-status">
+                {candidateAvailabilityLabel(candidate)} ·{' '}
+                {candidate.installed ? 'Installed' : 'Download required'}
+                {candidate.model.revision && ` · ${shortRevision(candidate.model.revision)}`}
+                {candidate.model.files?.length ? ` · ${candidate.model.files.join(', ')}` : ''}
+              </small>
+            </span>
+          </label>
+        );
+      })}
+      <label className="remember-choice">
+        <input
+          type="checkbox"
+          checked={remember}
+          onChange={(event) => setRemember(event.target.checked)}
+        />
+        Remember for this site and task
+      </label>
+    </div>
+  );
+}
+
+function LocalAIOperationChooser({
+  chooser,
+  operation,
+  close,
+}: {
+  chooser: TrustedLocalAIRetryChooser;
+  operation?: TrustedLocalAIOperation;
+  close: () => void;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  const [selectedKey, setSelectedKey] = useState('');
+  const [remember, setRemember] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState('');
+  const submitting = useRef(false);
+  const available = operation?.available ?? chooser.available;
+  const running = operation ? operation.status === 'running' : chooser.running;
+  useFocusTrap(true, ref, close);
+  const confirm = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setPending(true);
+    try {
+      const result = await window.browser.chooseLocalAIOperationModel(
+        chooser.id,
+        chooser.attempt,
+        selectedKey,
+        remember,
+      );
+      if (result === 'retrying') close();
+      else if (result === 'next-run') setMessage('Model selected for the next run.');
+      else setMessage('This model selection expired. Reopen the chooser to try again.');
+    } catch {
+      setMessage('The model could not be changed. Reopen the chooser to try again.');
+    }
+  };
+  return (
+    <div className="local-ai-dialog-backdrop" role="presentation">
+      <section
+        ref={ref}
+        className="local-ai-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Change Local AI model"
+      >
+        <header className="permission-header">
+          <div>
+            <h2>Change model</h2>
+            <p>
+              {chooser.origin} · {titleCase(chooser.role)}
+            </p>
+          </div>
+        </header>
+        {available ? (
+          running && (
+            <p>Confirming a replacement stops the current run and starts the operation again.</p>
+          )
+        ) : (
+          <p>
+            The original page or its inputs are no longer available. You can select a model for the
+            next run.
+          </p>
+        )}
+        {chooser.candidates.length > 0 ? (
+          <LocalAIModelChoices
+            candidates={chooser.candidates}
+            selectedKey={selectedKey}
+            select={setSelectedKey}
+            remember={remember}
+            setRemember={setRemember}
+          />
+        ) : (
+          <EmptyState text="No compatible replacement models were found." />
+        )}
+        {message && <p role="status">{message}</p>}
+        <div className="permission-actions">
+          <Button onClick={close}>{message ? 'Done' : 'Cancel'}</Button>
+          <Button
+            variant="primary"
+            disabled={!selectedKey || pending}
+            onClick={() => void confirm()}
+          >
+            {available ? 'Change model and rerun' : 'Use for next run'}
+          </Button>
         </div>
       </section>
     </div>
@@ -1888,15 +2321,33 @@ export function BrowserPassiveOverlay(): React.JSX.Element {
   const modelDetails = modelDetailsState?.huggingFacePageAction;
 
   const [modelOperations, setModelOperations] = useState<TrustedModelOperation[]>([]);
+  const [jobs, setJobs] = useState<TrustedLocalAIJob[]>([]);
+  const [retryOperations, setRetryOperations] = useState<TrustedLocalAIOperation[]>([]);
+  const [hiddenOperation, setHiddenOperation] = useState<{ id: string; status: string }>();
+  const [hiddenJobIds, setHiddenJobIds] = useState<string[]>([]);
   const [notification, setNotification] = useState<string | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findResult, setFindResult] = useState({ matches: 0, activeMatchOrdinal: 0 });
   useEffect(() => window.browser.onFindResult(setFindResult), []);
-  const previousJobs = useRef(new Set<string>());
   const surfaceRef = useRef<HTMLElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const visibleModelOperations = modelOperations.filter(isVisibleModelOperation);
+  const visibleJobs = jobs.filter((job) => !hiddenJobIds.includes(job.jobId));
+  const activeJob =
+    visibleJobs.find((job) => job.state !== 'queued' && job.state !== 'created') ?? visibleJobs[0];
+  const hasVisibleJobs = Boolean(activeJob);
+  const visibleOperations = retryOperations.filter(
+    (operation) =>
+      operation.status !== 'cancelled' &&
+      (operation.id !== hiddenOperation?.id || operation.status !== hiddenOperation.status),
+  );
+  const jobOperation = visibleOperations.find((operation) =>
+    operation.jobIds.includes(activeJob?.jobId ?? ''),
+  );
+  const operating = visibleOperations.find((operation) => operation.status === 'running');
+  const shownOperation =
+    jobOperation ?? operating ?? (!activeJob ? visibleOperations.at(-1) : undefined);
 
   useEffect(() => {
     const stopFindListener = window.browser.onOpenFind(() => {
@@ -1915,31 +2366,54 @@ export function BrowserPassiveOverlay(): React.JSX.Element {
   };
 
   useEffect(() => {
+    let active = true;
+    let receivedUpdate = false;
+    let hadJobs = false;
+    let completionTimer: ReturnType<typeof setTimeout> | undefined;
     void window.browser
       .getState()
       .then((next) => {
+        if (!active) return;
         privateModeRef.current = next.privateMode === true;
         if (!next.privateMode)
           return window.browser.getLocalAIJobActivity().then((activity) => {
-            previousJobs.current = new Set(activity.jobs.map((job) => job.jobId));
+            if (!active || receivedUpdate || privateModeRef.current !== false) return;
+            hadJobs = activity.jobs.length > 0;
+            setJobs(activity.jobs);
+            setRetryOperations(activity.operations ?? []);
           });
       })
       .catch(() => undefined);
     const stopJobs = window.browser.onLocalAIJobActivityChanged((activity) => {
       if (privateModeRef.current !== false) return;
-      const completed = [...previousJobs.current].filter(
-        (jobId) => !activity.jobs.some((job) => job.jobId === jobId),
-      );
-      if (completed.length > 0) {
-        setNotification('Local AI work finished. Open AI Activity for details.');
+      receivedUpdate = true;
+      const hasJobs = activity.jobs.length > 0;
+      if (hasJobs) {
+        clearTimeout(completionTimer);
+        setNotification(null);
+      } else if (hadJobs && !activity.operations?.length) {
+        // A follow-up job can start as soon as the page receives this result.
+        completionTimer = setTimeout(
+          () => setNotification('Local AI work finished. Open AI Activity for details.'),
+          750,
+        );
+        setHiddenJobIds([]);
       }
-      previousJobs.current = new Set(activity.jobs.map((job) => job.jobId));
+      hadJobs = hasJobs;
+      setJobs(activity.jobs);
+      setRetryOperations(activity.operations ?? []);
     });
     const stopOperations = window.browser.onModelOperationChanged((operation) => {
       if (privateModeRef.current !== false) return;
+      if (operation.stage === 'resolving') {
+        clearTimeout(completionTimer);
+        setNotification(null);
+      }
       setModelOperations((current) => mergeModelOperation(current, operation));
     });
     return () => {
+      active = false;
+      clearTimeout(completionTimer);
       stopJobs();
       stopOperations();
     };
@@ -1948,6 +2422,8 @@ export function BrowserPassiveOverlay(): React.JSX.Element {
   useLayoutEffect(() => {
     const visible =
       findOpen ||
+      hasVisibleJobs ||
+      Boolean(shownOperation) ||
       visibleModelOperations.length > 0 ||
       Boolean(notification) ||
       Boolean(modelDetails);
@@ -1968,7 +2444,7 @@ export function BrowserPassiveOverlay(): React.JSX.Element {
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [findOpen, notification, modelOperations, modelDetails]);
+  }, [findOpen, hasVisibleJobs, notification, modelOperations, modelDetails, shownOperation]);
 
   return (
     <main className="passive-overlay-surface" ref={surfaceRef}>
@@ -2032,7 +2508,47 @@ export function BrowserPassiveOverlay(): React.JSX.Element {
         }
       />
 
-      {notification && (
+      {activeJob && (
+        <LocalAIJobNotification
+          job={activeJob}
+          operation={jobOperation}
+          otherJobs={visibleJobs.length - 1}
+          hide={() => {
+            setHiddenJobIds(jobs.map((job) => job.jobId));
+            if (jobOperation) setHiddenOperation(jobOperation);
+          }}
+        />
+      )}
+
+      {shownOperation && !jobOperation && (
+        <article
+          className="browser-notification local-ai-job-notification"
+          aria-label="Local AI operation"
+        >
+          <div>
+            <span className="ui-eyebrow">Local AI</span>
+            <strong role="status">
+              {shownOperation.status === 'running'
+                ? 'Working locally…'
+                : shownOperation.status === 'failed'
+                  ? 'Local AI operation failed'
+                  : 'Local AI operation finished'}
+            </strong>
+            <small>
+              {shownOperation.model} · {shownOperation.origin}
+            </small>
+            <ChangeOperationModel operation={shownOperation} />
+          </div>
+          <IconButton
+            icon="close"
+            label="Dismiss Local AI operation"
+            variant="surface"
+            onClick={() => setHiddenOperation(shownOperation)}
+          />
+        </article>
+      )}
+
+      {notification && !shownOperation && (
         <div className="browser-notification" role="status">
           <span>{notification}</span>
           <IconButton
@@ -2047,14 +2563,121 @@ export function BrowserPassiveOverlay(): React.JSX.Element {
   );
 }
 
+function LocalAIJobNotification({
+  job,
+  operation,
+  otherJobs,
+  hide,
+}: {
+  job: TrustedLocalAIJob;
+  operation?: TrustedLocalAIOperation;
+  otherJobs: number;
+  hide: () => void;
+}): React.JSX.Element {
+  const status = localAIJobStatus(job);
+  return (
+    <article
+      className="browser-notification local-ai-job-notification"
+      aria-label="Local AI progress"
+    >
+      <div>
+        <span className="ui-eyebrow">Local AI</span>
+        <strong role="status">{status}</strong>
+        <small>
+          {job.resolvedModel} · {job.origin}
+        </small>
+        {otherJobs > 0 && (
+          <small>
+            {otherJobs} more {otherJobs === 1 ? 'job' : 'jobs'}
+          </small>
+        )}
+        {job.progress !== undefined &&
+          Number.isFinite(job.progress) &&
+          !job.cancellationRequested && (
+            <ProgressBar
+              label="Local AI job progress"
+              value={Math.round(job.progress * 100)}
+              max={100}
+            />
+          )}
+        {operation && <ChangeOperationModel operation={operation} />}
+      </div>
+      <IconButton icon="close" label="Hide Local AI progress" variant="surface" onClick={hide} />
+    </article>
+  );
+}
+
+function ChangeOperationModel({ operation }: { operation: TrustedLocalAIOperation }) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      icon="models"
+      disabled={operation.switching}
+      onClick={() => void window.browser.openLocalAIOperationChooser(operation.id)}
+    >
+      {operation.status === 'running' ? 'Change model' : 'Change model and rerun'}
+    </Button>
+  );
+}
+
+function localAIJobStatus(job: TrustedLocalAIJob): string {
+  if (job.cancellationRequested) return 'Cancelling…';
+  if (job.state === 'created') return 'Starting job…';
+  if (job.state === 'queued')
+    return job.queue ? `Queued · Position ${job.queue.position}` : 'Queued';
+
+  const stageLabels: Record<string, string> = {
+    'loading-model': 'Loading model into memory…',
+    'loading-native-model': 'Loading model into memory…',
+    'loading-runtime': 'Starting runtime…',
+    'running-model': 'Running model…',
+    'preparing-inputs': 'Preparing input…',
+    'runtime-fallback': 'Switching runtimes…',
+    generating: 'Generating tokens…',
+  };
+  if (job.progressStage) {
+    const knownLabel = stageLabels[job.progressStage];
+    if (typeof knownLabel === 'string') return knownLabel;
+    const stage = job.progressStage.replaceAll('-', ' ');
+    return `${stage.charAt(0).toUpperCase()}${stage.slice(1)}…`;
+  }
+  if (job.state === 'loading') return 'Loading model into memory…';
+  if (job.state === 'streaming') return 'Generating tokens…';
+  if (job.state === 'saving') return 'Saving result…';
+  return 'Running model…';
+}
+
+function ReopenClosedTabMenuItem({ available, close }: { available: boolean; close: () => void }) {
+  return (
+    <MenuItem
+      icon="history"
+      shortcut={isMacOS() ? '⌘ Shift T' : 'Ctrl Shift T'}
+      aria-keyshortcuts={isMacOS() ? 'Meta+Shift+T' : 'Control+Shift+T'}
+      title={available ? undefined : 'There are no recently closed tabs in this window.'}
+      disabled={!available}
+      onClick={() => {
+        close();
+        void window.browser.reopenClosedTab();
+      }}
+    >
+      Reopen closed tab
+    </MenuItem>
+  );
+}
+
 function BrowserMenu({
   state,
+  updateStatusLabel,
+  onShowUpdateStatus,
   onClose,
   onSelect,
   onFind,
   onCheckUpdates,
 }: {
   state: BrowserWindowState;
+  updateStatusLabel?: string;
+  onShowUpdateStatus: () => void;
   onClose: () => void;
   onSelect: (panel: Exclude<Panel, null>) => void;
   onFind: () => void;
@@ -2089,9 +2712,10 @@ function BrowserMenu({
       >
         New tab
       </MenuItem>
-      <MenuItem icon="history" onClick={() => runAndClose(() => window.browser.reopenClosedTab())}>
-        Reopen closed tab
-      </MenuItem>
+      <ReopenClosedTabMenuItem
+        available={state.experience.recentlyClosed.length > 0}
+        close={onClose}
+      />
       <MenuItem icon="history" onClick={() => onSelect('history')}>
         History
       </MenuItem>
@@ -2120,9 +2744,15 @@ function BrowserMenu({
       <MenuItem icon="settings" onClick={() => onSelect('settings')}>
         Browser settings
       </MenuItem>
-      <MenuItem icon="refresh" onClick={onCheckUpdates}>
-        Check for updates…
-      </MenuItem>
+      {updateStatusLabel ? (
+        <MenuItem icon="download" onClick={onShowUpdateStatus}>
+          {updateStatusLabel}
+        </MenuItem>
+      ) : (
+        <MenuItem icon="refresh" onClick={onCheckUpdates}>
+          Check for updates…
+        </MenuItem>
+      )}
       <MenuItem icon="cpu" onClick={() => runAndClose(() => window.browser.openDevTools())}>
         Developer tools
       </MenuItem>
@@ -2140,6 +2770,7 @@ function LocalAIPanel({
   engineState,
   refreshAudit,
   showOnboarding,
+  interactive,
   close,
 }: {
   activity: LocalAIJobActivity;
@@ -2151,6 +2782,7 @@ function LocalAIPanel({
   engineState: BrowserWindowState['engineState'];
   refreshAudit: () => Promise<void>;
   showOnboarding: () => void;
+  interactive: boolean;
   close: () => void;
 }) {
   const [view, setView] = useState<'running' | 'activity' | 'models' | 'engines' | 'settings'>(
@@ -2307,9 +2939,17 @@ function LocalAIPanel({
     }
   };
   return (
-    <Sheet title="Local AI" icon="sparkles" wide close={close} ariaLabel="Oryn Local AI">
+    <Sheet
+      title="Local AI"
+      icon="sparkles"
+      wide
+      close={close}
+      interactive={interactive}
+      ariaLabel="Oryn Local AI"
+    >
       <div className="local-ai-panel">
         <SegmentedTabs
+          initialFocus
           label="Local AI views"
           value={view}
           onChange={setView}
@@ -2409,6 +3049,30 @@ function LocalAIPanel({
           )}
           {view === 'activity' && (
             <div>
+              {(activity.operations?.length ?? 0) > 0 && (
+                <div className="activity-job-list" aria-label="Local AI operations">
+                  {activity.operations
+                    ?.filter((operation) =>
+                      [operation.origin, operation.model, operation.role, operation.status]
+                        .join(' ')
+                        .toLowerCase()
+                        .includes(query.trim().toLowerCase()),
+                    )
+                    .map((operation) => (
+                      <article key={operation.id}>
+                        <div>
+                          <strong>
+                            {operation.origin} · {titleCase(operation.role)}
+                          </strong>
+                          <span>
+                            {operation.model} · {titleCase(operation.status)}
+                          </span>
+                        </div>
+                        <ChangeOperationModel operation={operation} />
+                      </article>
+                    ))}
+                </div>
+              )}
               <div className="panel-actions">
                 <input
                   aria-label="Search AI Activity"
@@ -3537,9 +4201,6 @@ function TabButton({
   dragging,
   openMenu,
   startDrag,
-  moveDrag,
-  finishDrag,
-  cancelDrag,
   activate,
 }: {
   tab: BrowserWindowState['tabs'][number];
@@ -3547,9 +4208,6 @@ function TabButton({
   dragging: boolean;
   openMenu: (event: MouseEvent<HTMLElement>) => void;
   startDrag: (event: ReactPointerEvent<HTMLElement>) => void;
-  moveDrag: (event: ReactPointerEvent<HTMLElement>) => void;
-  finishDrag: (event: ReactPointerEvent<HTMLElement>) => void;
-  cancelDrag: (event: ReactPointerEvent<HTMLElement>) => void;
   activate: () => void;
 }) {
   return (
@@ -3565,9 +4223,6 @@ function TabButton({
         aria-selected={active}
         title={tab.title || tab.url}
         onPointerDown={startDrag}
-        onPointerMove={moveDrag}
-        onPointerUp={finishDrag}
-        onPointerCancel={cancelDrag}
         onClick={activate}
       >
         <TabFavicon tab={tab} />
@@ -3597,7 +4252,8 @@ function TabButton({
 }
 
 function TabFavicon({ tab }: { tab: BrowserWindowState['tabs'][number] }) {
-  if (tab.favicon) return <img className="tab-favicon-image" src={tab.favicon} alt="" />;
+  if (tab.favicon)
+    return <img className="tab-favicon-image" src={tab.favicon} alt="" draggable={false} />;
   return (
     <Icon className="tab-favicon-fallback" name={isOrynNewTabURL(tab.url) ? 'grid' : 'globe'} />
   );
@@ -3755,104 +4411,230 @@ function WorkspaceMenu({ state, close }: { state: BrowserWindowState; close: () 
   );
 }
 
-function TabContextMenu({
-  menu,
-  state,
-  close,
-}: {
-  menu: TabMenuState;
-  state: BrowserWindowState;
-  close: () => void;
-}) {
+function useContextMenuPosition(menu: ContextMenuPosition, focusFirst: boolean) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: menu.x, top: menu.y });
-  const { tabId } = menu;
-  const tab = state.tabs.find((item) => item.tabId === tabId);
   useLayoutEffect(() => {
     const element = menuRef.current;
     if (!element) return;
     const gutter = 8;
-    const bounds = element.getBoundingClientRect();
-    setPosition({
-      left: Math.max(gutter, Math.min(menu.x, window.innerWidth - bounds.width - gutter)),
-      top: Math.max(gutter, Math.min(menu.y, window.innerHeight - bounds.height - gutter)),
+    const positionMenu = () => {
+      const bounds = element.getBoundingClientRect();
+      const left = Math.max(gutter, Math.min(menu.x, window.innerWidth - bounds.width - gutter));
+      const top = Math.max(gutter, Math.min(menu.y, window.innerHeight - bounds.height - gutter));
+      setPosition((previous) =>
+        previous.left === left && previous.top === top ? previous : { left, top },
+      );
+    };
+    positionMenu();
+    window.addEventListener('resize', positionMenu);
+    if (focusFirst)
+      element.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    return () => window.removeEventListener('resize', positionMenu);
+  }, [menu.x, menu.y, focusFirst]);
+  return { menuRef, position };
+}
+
+function moveContextMenuFocus(event: ReactKeyboardEvent<HTMLDivElement>): void {
+  if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+  const items = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+  );
+  const index = items.findIndex((item) => item === document.activeElement);
+  const next =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? items.length - 1
+        : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+  event.preventDefault();
+  items[next]?.focus({ preventScroll: true });
+}
+
+function ReloadContextMenu({
+  menu,
+  close,
+}: {
+  menu: ContextMenuPosition;
+  close: (restoreFocus?: boolean) => void;
+}) {
+  const { menuRef, position } = useContextMenuPosition(menu, true);
+  const macOS = isMacOS();
+  const reload = (mode: BrowserReloadMode) => {
+    close(true);
+    void window.browser.reload(mode).catch(() => {
+      void requestChoice('Oryn could not reload this page.', [{ label: 'Close', value: 'close' }]);
     });
-  }, [menu.x, menu.y]);
-  if (!tab) return null;
+  };
+  return (
+    <div
+      ref={menuRef}
+      className="reload-context-menu"
+      data-trusted-overlay="true"
+      role="menu"
+      aria-label="Reload options"
+      style={{ left: position.left, top: position.top }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' || event.key === 'Tab') {
+          event.preventDefault();
+          event.stopPropagation();
+          close(true);
+          return;
+        }
+        moveContextMenuFocus(event);
+      }}
+    >
+      <MenuItem
+        icon="refresh"
+        shortcut={macOS ? '⌘R' : 'Ctrl R'}
+        aria-keyshortcuts={macOS ? 'Meta+R' : 'Control+R'}
+        tabIndex={-1}
+        onClick={() => reload('normal')}
+      >
+        Normal Reload
+      </MenuItem>
+      <MenuItem
+        icon="refresh"
+        shortcut={macOS ? '⇧⌘R' : 'Ctrl Shift R'}
+        aria-keyshortcuts={macOS ? 'Meta+Shift+R' : 'Control+Shift+R'}
+        tabIndex={-1}
+        onClick={() => reload('hard')}
+      >
+        Hard Reload
+      </MenuItem>
+      <MenuItem icon="trash" tabIndex={-1} onClick={() => reload('empty-cache')}>
+        Empty Cache and Hard Reload
+      </MenuItem>
+    </div>
+  );
+}
+
+function TabContextMenu({
+  menu,
+  state,
+  close,
+  onBookmarkTabs,
+  onSearchTabs,
+  onLocalAI,
+}: {
+  menu: TabMenuState;
+  state: BrowserWindowState;
+  close: (restoreFocus?: boolean) => void;
+  onBookmarkTabs: () => void;
+  onSearchTabs: () => void;
+  onLocalAI: () => void;
+}) {
+  const { tabId } = menu;
+  const isTabBarMenu = tabId === undefined;
+  const { menuRef, position } = useContextMenuPosition(menu, isTabBarMenu);
+  const tab = state.tabs.find((item) => item.tabId === tabId);
+  if (!isTabBarMenu && !tab) return null;
   const run = (command: Parameters<typeof window.browser.updateBrowserExperience>[0]) => {
     void window.browser.updateBrowserExperience(command);
     close();
   };
+  const reopen = (
+    <ReopenClosedTabMenuItem available={state.experience.recentlyClosed.length > 0} close={close} />
+  );
+  const canBookmarkTabs =
+    isTabBarMenu && state.tabs.some((item) => normalizeBookmarkURL(item.url) !== undefined);
   return (
     <div
       ref={menuRef}
       className="tab-context-menu"
       data-trusted-overlay="true"
       role="menu"
+      aria-label={isTabBarMenu ? 'Tab bar' : 'Tab actions'}
       style={{ left: position.left, top: position.top }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' || (isTabBarMenu && event.key === 'Tab')) {
+          event.preventDefault();
+          event.stopPropagation();
+          close(true);
+          return;
+        }
+        if (isTabBarMenu) moveContextMenuFocus(event);
+      }}
     >
-      <button disabled={state.privateMode} onClick={() => run({ type: 'tab-new-window', tabId })}>
-        Move tab to new window
-      </button>
-      {/^https?:/u.test(tab.url) && (
-        <button
-          onClick={() => {
-            void window.browser.newPrivateWindow(tab.url);
-            close();
-          }}
-        >
-          Open page in new private window
-        </button>
-      )}
-      <button onClick={() => run({ type: 'tab-mute', tabId, muted: !tab.muted })}>
-        {tab.muted ? 'Unmute tab' : 'Mute tab'}
-      </button>
-      <button onClick={() => run({ type: 'tab-reorder', tabId })}>Move tab to end</button>
-      <label>
-        Move tab before
-        <select
-          aria-label="Move tab before"
-          defaultValue=""
-          onChange={(event) => {
-            if (event.target.value)
-              run({ type: 'tab-reorder', tabId, beforeTabId: event.target.value });
-          }}
-        >
-          <option value="">Choose a tab</option>
-          {state.tabs
-            .filter((item) => item.workspaceId === tab.workspaceId && item.tabId !== tabId)
-            .map((item) => (
-              <option key={item.tabId} value={item.tabId}>
-                {item.title || item.url}
-              </option>
-            ))}
-        </select>
-      </label>
-      <button onClick={() => run({ type: 'tab-pin', tabId, pinned: !tab.pinned })}>
-        {tab.pinned ? 'Unpin tab' : 'Pin tab'}
-      </button>
-      <button onClick={() => run({ type: 'tab-duplicate', tabId })}>Duplicate tab</button>
-      <button onClick={() => run({ type: 'island-create', tabIds: [tabId] })}>
-        Create tab island
-      </button>
-      <button onClick={() => run({ type: 'tab-close-others', tabId })}>Close other tabs</button>
-      <button onClick={() => run({ type: 'tab-close-right', tabId })}>
-        Close tabs to the right
-      </button>
-      <button onClick={() => run({ type: 'tab-close-duplicates' })}>Close duplicate tabs</button>
-      <span className="menu-label">Move to workspace</span>
-      {state.experience.workspaces
-        .filter((workspace) => workspace.workspaceId !== tab.workspaceId)
-        .map((workspace) => (
-          <button
-            key={workspace.workspaceId}
-            onClick={() =>
-              run({ type: 'tab-move-workspace', tabId, workspaceId: workspace.workspaceId })
-            }
-          >
-            {workspace.name}
+      {tabId !== undefined && tab ? (
+        <>
+          {/^https?:/u.test(tab.url) && (
+            <button
+              onClick={() => {
+                void window.browser.newPrivateWindow(tab.url);
+                close();
+              }}
+            >
+              Open page in new private window
+            </button>
+          )}
+          <button onClick={() => run({ type: 'tab-mute', tabId, muted: !tab.muted })}>
+            {tab.muted ? 'Unmute tab' : 'Mute tab'}
           </button>
-        ))}
+          <button onClick={() => run({ type: 'tab-pin', tabId, pinned: !tab.pinned })}>
+            {tab.pinned ? 'Unpin tab' : 'Pin tab'}
+          </button>
+          <button onClick={() => run({ type: 'tab-duplicate', tabId })}>Duplicate tab</button>
+          <button onClick={() => run({ type: 'island-create', tabIds: [tabId] })}>
+            Create tab island
+          </button>
+          <button onClick={() => run({ type: 'tab-close-others', tabId })}>Close other tabs</button>
+          <button onClick={() => run({ type: 'tab-close-right', tabId })}>
+            Close tabs to the right
+          </button>
+          <button onClick={() => run({ type: 'tab-close-duplicates' })}>
+            Close duplicate tabs
+          </button>
+          {reopen}
+        </>
+      ) : (
+        <>
+          <MenuItem
+            icon="plus"
+            shortcut={isMacOS() ? '⌘T' : 'Ctrl T'}
+            onClick={() => {
+              close();
+              void window.browser.newTab();
+            }}
+          >
+            New tab
+          </MenuItem>
+          {reopen}
+          <MenuItem
+            icon="bookmark"
+            disabled={!canBookmarkTabs}
+            title={canBookmarkTabs ? undefined : 'There are no bookmarkable tabs in this window.'}
+            onClick={() => {
+              close(true);
+              onBookmarkTabs();
+            }}
+          >
+            Bookmark all tabs…
+          </MenuItem>
+          <div className="tab-menu-divider" role="separator" />
+          <MenuItem
+            icon="search"
+            shortcut={tabSearchShortcutLabel()}
+            onClick={() => {
+              close(true);
+              onSearchTabs();
+            }}
+          >
+            Search tabs
+          </MenuItem>
+          {!state.privateMode && (
+            <MenuItem
+              icon="sparkles"
+              onClick={() => {
+                close();
+                onLocalAI();
+              }}
+            >
+              Local AI resources
+            </MenuItem>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -3866,9 +4648,14 @@ function TabSearchOverlay({
   state: BrowserWindowState;
   query: string;
   setQuery: (value: string) => void;
-  close: () => void;
+  close: (restoreFocus?: boolean) => void;
 }) {
   const dialogRef = useRef<HTMLElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  const [selectedKey, setSelectedKey] = useState<string>();
+  const [error, setError] = useState('');
+  const activating = useRef(false);
   useFocusTrap(true, dialogRef, close);
   const needle = query.trim().toLowerCase();
   const matches = state.tabs.filter(
@@ -3877,12 +4664,68 @@ function TabSearchOverlay({
   const recentlyClosed = state.experience.recentlyClosed.filter(
     (tab) => !needle || `${tab.title ?? ''} ${tab.url}`.toLowerCase().includes(needle),
   );
-  const workspaceName = (workspaceId?: string) =>
-    state.experience.workspaces.find((item) => item.workspaceId === workspaceId)?.name ?? 'Main';
-  const islandName = (islandId?: string) =>
-    state.experience.islands.find((item) => item.islandId === islandId)?.name;
+  const results = [
+    ...matches.map((tab) => ({ tab, key: `open-${tab.tabId}`, tabId: tab.tabId })),
+    ...recentlyClosed.map((tab) => ({
+      tab,
+      key: `closed-${tab.closureId}`,
+      closureId: tab.closureId,
+    })),
+  ];
+  const selection = results.find((result) => result.key === selectedKey) ?? results[0];
+  const selectionId = selection ? `${listId}-${selection.key}` : undefined;
+  useEffect(() => {
+    searchRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (selectionId) document.getElementById(selectionId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [selectionId]);
+
+  const activate = async (result: (typeof results)[number]) => {
+    if (activating.current) return;
+    activating.current = true;
+    setError('');
+    try {
+      if ('tabId' in result) await window.browser.activateTab(result.tabId);
+      else if (!(await window.browser.reopenClosedTab(result.closureId))) {
+        setError('This tab is no longer available to reopen.');
+        return;
+      }
+      close(false);
+    } catch {
+      setError('Could not open this tab. Try again.');
+    } finally {
+      activating.current = false;
+    }
+  };
+
+  const renderResult = (result: (typeof results)[number]) => (
+    <button
+      type="button"
+      key={result.key}
+      id={`${listId}-${result.key}`}
+      role="option"
+      tabIndex={-1}
+      aria-selected={result.key === selection?.key}
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={() => void activate(result)}
+    >
+      <span>
+        <strong>{result.tab.title || result.tab.url || 'New tab'}</strong>
+        {result.tab.title && result.tab.title !== result.tab.url && <small>{result.tab.url}</small>}
+        {'closureId' in result && result.tab.closedAt && (
+          <small>{new Date(result.tab.closedAt).toLocaleString()}</small>
+        )}
+      </span>
+      <em>
+        {'closureId' in result && 'Restore · '}
+        {tabOrganization(state, result.tab)}
+      </em>
+    </button>
+  );
+
   return (
-    <div className="tab-search-backdrop" data-trusted-overlay="true" onPointerDown={close}>
+    <div className="tab-search-backdrop" data-trusted-overlay="true" onPointerDown={() => close()}>
       <section
         ref={dialogRef}
         className="tab-search-overlay"
@@ -3894,53 +4737,126 @@ function TabSearchOverlay({
         <div className="tab-search-input">
           <Icon name="search" />
           <input
+            ref={searchRef}
+            role="combobox"
             value={query}
             placeholder="Search open and recently closed tabs"
             aria-label="Search tabs"
-            onChange={(event) => setQuery(event.target.value)}
+            aria-autocomplete="list"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={selectionId}
+            onChange={(event) => {
+              setSelectedKey(undefined);
+              setError('');
+              setQuery(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (!selection || event.nativeEvent.isComposing) return;
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void activate(selection);
+              } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                event.preventDefault();
+                const index = results.indexOf(selection);
+                const offset = event.key === 'ArrowDown' ? 1 : -1;
+                const adjacent = results[index + offset];
+                if (adjacent) setSelectedKey(adjacent.key);
+              }
+            }}
           />
           <kbd>{tabSearchShortcutLabel()}</kbd>
         </div>
-        <div className="tab-search-results">
-          <h3>Open tabs</h3>
-          {matches.map((tab) => (
-            <button
-              key={tab.tabId}
-              onClick={() => {
-                void window.browser.activateTab(tab.tabId);
-                close();
-              }}
-            >
-              <span>
-                <strong>{tab.title || 'New tab'}</strong>
-                <small>{tab.url}</small>
-              </span>
-              <em>
-                {workspaceName(tab.workspaceId)}
-                {islandName(tab.islandId) ? ` · ${islandName(tab.islandId)}` : ''}
-              </em>
-            </button>
-          ))}
-          <h3>Recently closed</h3>
-          {recentlyClosed.map((tab, index) => (
-            <button
-              key={`${tab.url}-${index}`}
-              onClick={() => {
-                void window.browser.newTab(tab.url);
-                close();
-              }}
-            >
-              <span>
-                <strong>{tab.title || tab.url}</strong>
-                <small>{tab.url}</small>
-              </span>
-              <em>{workspaceName(tab.workspaceId)}</em>
-            </button>
-          ))}
-          {matches.length + recentlyClosed.length === 0 && <EmptyState text="No matching tabs" />}
+        <div id={listId} className="tab-search-results" role="listbox" aria-label="Matching tabs">
+          <div role="group" aria-labelledby={`${listId}-open`}>
+            <h3 id={`${listId}-open`}>Open tabs</h3>
+            {results.slice(0, matches.length).map(renderResult)}
+          </div>
+          <div role="group" aria-labelledby={`${listId}-closed`}>
+            <h3 id={`${listId}-closed`}>Recently Closed</h3>
+            {results.slice(matches.length).map(renderResult)}
+          </div>
         </div>
+        {results.length === 0 && <EmptyState text="No matching tabs" />}
+        {error && (
+          <p className="tab-search-error" role="alert">
+            {error}
+          </p>
+        )}
       </section>
     </div>
+  );
+}
+
+function tabOrganization(
+  state: BrowserWindowState,
+  tab: Pick<RecentlyClosedTab, 'workspaceId' | 'islandId'>,
+): string {
+  const workspace = state.experience.workspaces.find(
+    (item) => item.workspaceId === tab.workspaceId,
+  );
+  const island = state.experience.islands.find(
+    (item) => item.islandId === tab.islandId && item.workspaceId === workspace?.workspaceId,
+  );
+  return [workspace?.name ?? 'Main', island?.name].filter(Boolean).join(' · ');
+}
+
+function HistoryRecentlyClosed({ state, query }: { state: BrowserWindowState; query: string }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const restoring = useRef(false);
+  const [error, setError] = useState('');
+  const entries = state.experience.recentlyClosed.filter((tab) =>
+    `${tab.title ?? ''} ${tab.url}`.toLocaleLowerCase().includes(query),
+  );
+  const restore = async (closureId: string, button: HTMLButtonElement) => {
+    if (restoring.current) return;
+    restoring.current = true;
+    setError('');
+    const hadFocus = document.activeElement === button;
+    try {
+      if (!(await window.browser.reopenClosedTab(closureId))) {
+        setError('This tab is no longer available to reopen.');
+      } else if (
+        hadFocus &&
+        (document.activeElement === button || document.activeElement === document.body)
+      ) {
+        heading.current?.focus();
+      }
+    } catch {
+      setError('Could not reopen this tab. Try again.');
+    } finally {
+      restoring.current = false;
+    }
+  };
+  return (
+    <section aria-label="Recently Closed">
+      <h3 ref={heading} tabIndex={-1}>
+        Recently Closed
+      </h3>
+      {entries.length === 0 && (
+        <p>{query ? 'No matching closed tabs' : 'No recently closed tabs'}</p>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <div className="item-list">
+        {entries.map((tab) => (
+          <article key={tab.closureId}>
+            <button
+              type="button"
+              className="item-main"
+              title="Reopen closed tab"
+              onClick={(event) => void restore(tab.closureId, event.currentTarget)}
+            >
+              <strong>{tab.title || tab.url}</strong>
+              {tab.title && tab.title !== tab.url && <span>{tab.url}</span>}
+              <span>{tabOrganization(state, tab)}</span>
+            </button>
+            {tab.closedAt && (
+              <time dateTime={tab.closedAt}>{new Date(tab.closedAt).toLocaleString()}</time>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -3953,6 +4869,11 @@ function BrowserPanel({
   refreshData,
   appUpdate,
   setAppUpdate,
+  appUpdateDisplayStatus,
+  appUpdateActionError,
+  appUpdateSettingsRef,
+  downloadUpdate,
+  interactive,
   close,
 }: {
   panel: Exclude<Panel, null | 'local-ai'>;
@@ -3963,6 +4884,11 @@ function BrowserPanel({
   refreshData: (query?: string) => Promise<void>;
   appUpdate: AppUpdateSnapshot;
   setAppUpdate: (value: AppUpdateSnapshot) => void;
+  appUpdateDisplayStatus: UpdateDisplayStatus;
+  appUpdateActionError?: string;
+  appUpdateSettingsRef: RefObject<HTMLElement | null>;
+  downloadUpdate: (allowSkipped?: boolean) => void;
+  interactive: boolean;
   close: () => void;
 }) {
   const title = {
@@ -3986,63 +4912,77 @@ function BrowserPanel({
       item.title.toLocaleLowerCase().includes(normalizedHistoryQuery),
   );
   return (
-    <Sheet title={title} icon={icon[panel]} close={close}>
+    <Sheet title={title} icon={icon[panel]} interactive={interactive} close={close}>
       <div className="browser-panel">
-        {panel === 'history' && state.privateMode && (
-          <p>
-            Private browsing does not save browsing history. Existing normal-window history may
-            appear in address-bar suggestions.
-          </p>
-        )}
-        {panel === 'history' && !state.privateMode && (
+        {panel === 'history' && (
           <>
+            {state.privateMode && (
+              <p>Recently closed tabs are available until you close this private window.</p>
+            )}
             <div className="panel-actions">
               <input
-                aria-label="Search history"
-                placeholder="Search history"
+                data-sheet-initial-focus
+                aria-label={state.privateMode ? 'Search recently closed' : 'Search history'}
+                placeholder={state.privateMode ? 'Search recently closed' : 'Search history'}
                 value={historyQuery}
                 onChange={(event) => setHistoryQuery(event.target.value)}
               />
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={() => {
-                  void requestChoice('Clear Browsing History', [
-                    { label: 'Last hour', value: 'hour' },
-                    { label: 'Last day', value: 'day' },
-                    { label: 'All time', value: 'all' },
-                  ]).then(async (range) => {
-                    if (range) {
-                      await window.browser.clearHistory(range as 'hour' | 'day' | 'all');
-                      await refreshData();
-                    }
-                  });
-                }}
-              >
-                Clear history
-              </Button>
+              {!state.privateMode && (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => {
+                    void requestChoice(
+                      'Clear Browsing History',
+                      [
+                        { label: 'Last hour', value: 'hour' },
+                        { label: 'Last day', value: 'day' },
+                        { label: 'All time', value: 'all' },
+                      ],
+                      {
+                        description: 'Clears visits and recently closed tabs for this time range.',
+                      },
+                    ).then(async (range) => {
+                      if (range) {
+                        await window.browser.clearHistory(range as 'hour' | 'day' | 'all');
+                        await refreshData();
+                      }
+                    });
+                  }}
+                >
+                  Clear history
+                </Button>
+              )}
             </div>
-            <div className="item-list">
-              {visibleHistory.map((item) => (
-                <article key={item.historyId}>
-                  <button
-                    className="item-main"
-                    onClick={() => void window.browser.navigate(item.url)}
-                  >
-                    <strong>{item.title}</strong>
-                    <span>{item.url}</span>
-                  </button>
-                  <time>{new Date(item.visitedAt).toLocaleString()}</time>
-                  <IconButton
-                    icon="trash"
-                    label={`Delete ${item.title}`}
-                    onClick={() =>
-                      void window.browser.deleteHistory(item.historyId).then(() => refreshData())
-                    }
-                  />
-                </article>
-              ))}
-            </div>
+            <HistoryRecentlyClosed state={state} query={normalizedHistoryQuery} />
+            {!state.privateMode && (
+              <section aria-label="Visits">
+                <h3>Visits</h3>
+                <div className="item-list">
+                  {visibleHistory.map((item) => (
+                    <article key={item.historyId}>
+                      <button
+                        className="item-main"
+                        onClick={() => void window.browser.navigate(item.url)}
+                      >
+                        <strong>{item.title}</strong>
+                        <span>{item.url}</span>
+                      </button>
+                      <time>{new Date(item.visitedAt).toLocaleString()}</time>
+                      <IconButton
+                        icon="trash"
+                        label={`Delete ${item.title}`}
+                        onClick={() =>
+                          void window.browser
+                            .deleteHistory(item.historyId)
+                            .then(() => refreshData())
+                        }
+                      />
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
           </>
         )}
         {panel === 'bookmarks' && <BookmarksManager data={data} refreshData={refreshData} />}
@@ -4056,6 +4996,7 @@ function BrowserPanel({
             <label>
               Theme
               <select
+                data-sheet-initial-focus
                 aria-label="Browser theme"
                 value={data.appearance.theme}
                 onChange={(event) =>
@@ -4149,6 +5090,7 @@ function BrowserPanel({
               Suggestions stay on this device. Searches are sent to your chosen provider when
               submitted.
             </p>
+            {state.privateMode === false && <SavedPasswordSettings />}
             {!state.privateMode && <BrowserImportSettings onImported={() => refreshData()} />}
             <h3>Privacy</h3>
             <p>Browsing History and Local AI Activity are stored separately.</p>
@@ -4184,7 +5126,14 @@ function BrowserPanel({
             >
               Clear current site data
             </Button>
-            <AppUpdateSettings update={appUpdate} setUpdate={setAppUpdate} />
+            <AppUpdateSettings
+              update={appUpdate}
+              setUpdate={setAppUpdate}
+              status={appUpdateDisplayStatus}
+              actionError={appUpdateActionError}
+              settingsRef={appUpdateSettingsRef}
+              downloadUpdate={downloadUpdate}
+            />
             <h3>Sidebar</h3>
             <label>
               <input
@@ -4315,12 +5264,94 @@ function BrowserPanel({
   );
 }
 
+type UpdateDisplayStatus = AppUpdateSnapshot['status'] | 'starting';
+
+function updateStatusLabel(status: UpdateDisplayStatus, percent?: number): string | undefined {
+  switch (status) {
+    case 'starting':
+      return 'Starting update download…';
+    case 'downloading':
+      if (percent === 100) return 'Verifying update…';
+      return percent === undefined
+        ? 'Downloading update…'
+        : `Downloading update · ${Math.floor(percent)}%`;
+    case 'ready':
+      return 'Update ready to install';
+    case 'installing':
+      return 'Preparing update installation…';
+    case 'cancelled':
+      return 'Update download cancelled';
+    case 'error':
+      return 'Update failed';
+    default:
+      return undefined;
+  }
+}
+
+function AppUpdateFeedback({
+  status,
+  update,
+  actionError,
+  showReady = false,
+}: {
+  status: UpdateDisplayStatus;
+  update: AppUpdateSnapshot;
+  actionError?: string;
+  showReady?: boolean;
+}) {
+  const progress = update.progress;
+  const error = status === 'error' ? actionError || update.error?.message : undefined;
+  const statusLabel =
+    status !== 'error' && (status !== 'ready' || showReady)
+      ? updateStatusLabel(status, progress?.percent)
+      : undefined;
+  return (
+    <>
+      {statusLabel && <p role="status">{statusLabel}</p>}
+      {status === 'starting' && (
+        <progress className="app-update-indeterminate" aria-label="Starting update download" />
+      )}
+      {status === 'downloading' && progress && (
+        <div className="app-update-transfer">
+          <ProgressBar label="Application update download" value={progress.percent} max={100} />
+          <p>
+            {formatBytes(progress.transferredBytes)} / {formatBytes(progress.totalBytes)}
+          </p>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="app-update-error">
+          {error}
+          {!actionError &&
+            update.error?.requiredDiskBytes !== undefined &&
+            update.error.availableDiskBytes !== undefined &&
+            ` Required ${formatBytes(update.error.requiredDiskBytes)}. Available ${formatBytes(update.error.availableDiskBytes)}.`}
+        </p>
+      )}
+    </>
+  );
+}
+
+function canDownloadUpdate(candidate: AppUpdateSnapshot['candidate']): boolean {
+  return Boolean(
+    candidate?.approvalId && candidate.sizeBytes > 0 && candidate.unpackedSizeBytes > 0,
+  );
+}
+
 function AppUpdateSettings({
   update,
   setUpdate,
+  status,
+  actionError,
+  settingsRef,
+  downloadUpdate,
 }: {
   update: AppUpdateSnapshot;
   setUpdate: (value: AppUpdateSnapshot) => void;
+  status: UpdateDisplayStatus;
+  actionError?: string;
+  settingsRef: RefObject<HTMLElement | null>;
+  downloadUpdate: (allowSkipped?: boolean) => void;
 }) {
   const candidate = update.candidate;
   const apply = (operation: Promise<AppUpdateSnapshot>) =>
@@ -4328,7 +5359,12 @@ function AppUpdateSettings({
       window.alert(error instanceof Error ? error.message : 'The update action failed.');
     });
   return (
-    <section className="app-update-settings" aria-label="Application updates">
+    <section
+      ref={settingsRef}
+      tabIndex={-1}
+      className="app-update-settings"
+      aria-label="Application updates"
+    >
       <h3>Application updates</h3>
       <p>
         Installed version {update.currentVersion || 'development build'} · {update.channel} channel
@@ -4338,7 +5374,7 @@ function AppUpdateSettings({
         <select
           aria-label="Application update channel"
           value={update.channel}
-          disabled={!update.enabled || ['downloading', 'installing'].includes(update.status)}
+          disabled={!update.enabled || ['starting', 'downloading', 'installing'].includes(status)}
           onChange={(event) =>
             void apply(
               window.browser.updateAppUpdateSettings({
@@ -4355,7 +5391,7 @@ function AppUpdateSettings({
         <input
           type="checkbox"
           checked={update.automaticChecks}
-          disabled={!update.enabled || update.status === 'installing'}
+          disabled={!update.enabled || status === 'installing'}
           onChange={(event) =>
             void apply(
               window.browser.updateAppUpdateSettings({ automaticChecks: event.target.checked }),
@@ -4366,6 +5402,7 @@ function AppUpdateSettings({
       </label>
       {update.lastCheckAt && <p>Last checked {new Date(update.lastCheckAt).toLocaleString()}</p>}
       {!update.enabled && <p>{update.unavailableReason}</p>}
+      <AppUpdateFeedback status={status} update={update} actionError={actionError} showReady />
       {candidate && (
         <div className="app-update-card">
           <strong>
@@ -4377,58 +5414,28 @@ function AppUpdateSettings({
             <span>{new Date(candidate.releaseDate).toLocaleDateString()}</span>
           )}
           {candidate.releaseNotes && <p className="app-update-notes">{candidate.releaseNotes}</p>}
-          {update.progress && (
-            <>
-              <ProgressBar
-                label="Application update download"
-                value={update.progress.percent}
-                max={100}
-              />
-              <p>
-                {formatBytes(update.progress.transferredBytes)} /{' '}
-                {formatBytes(update.progress.totalBytes)} ({Math.round(update.progress.percent)}%)
-              </p>
-            </>
-          )}
           {update.restartBlockingReason && (
             <p role="alert">Restart paused: {update.restartBlockingReason}</p>
           )}
           <div className="app-update-actions">
-            {['available', 'deferred', 'cancelled', 'error'].includes(update.status) &&
+            {!actionError &&
+              ['available', 'deferred', 'cancelled', 'error'].includes(status) &&
               candidate.sizeBytes > 0 &&
               candidate.unpackedSizeBytes > 0 && (
                 <Button
-                  disabled={!candidate.approvalId}
+                  disabled={!canDownloadUpdate(candidate)}
                   variant="primary"
-                  onClick={() =>
-                    void apply(
-                      window.browser.downloadAppUpdate(
-                        candidate.version,
-                        false,
-                        candidate.approvalId,
-                      ),
-                    )
-                  }
+                  onClick={() => downloadUpdate()}
                 >
-                  {['cancelled', 'error'].includes(update.status)
-                    ? 'Retry download'
-                    : 'Download update'}
+                  {['cancelled', 'error'].includes(status) ? 'Retry download' : 'Download update'}
                 </Button>
               )}
-            {update.status === 'skipped' && (
+            {status === 'skipped' && (
               <>
                 <Button
-                  disabled={!candidate.approvalId}
+                  disabled={!canDownloadUpdate(candidate)}
                   variant="primary"
-                  onClick={() =>
-                    void apply(
-                      window.browser.downloadAppUpdate(
-                        candidate.version,
-                        true,
-                        candidate.approvalId,
-                      ),
-                    )
-                  }
+                  onClick={() => downloadUpdate(true)}
                 >
                   Download anyway
                 </Button>
@@ -4437,12 +5444,12 @@ function AppUpdateSettings({
                 </Button>
               </>
             )}
-            {update.status === 'downloading' && (
+            {status === 'downloading' && (
               <Button onClick={() => void apply(window.browser.cancelAppUpdateDownload())}>
                 Cancel download
               </Button>
             )}
-            {update.status === 'ready' && (
+            {status === 'ready' && (
               <Button
                 disabled={!candidate.approvalId}
                 variant="primary"
@@ -4461,23 +5468,6 @@ function AppUpdateSettings({
           </div>
         </div>
       )}
-      {update.error && (
-        <p role="alert" className="app-update-error">
-          {update.error.message}
-          {update.error.requiredDiskBytes !== undefined &&
-          update.error.availableDiskBytes !== undefined
-            ? ` Required ${formatBytes(update.error.requiredDiskBytes)}; available ${formatBytes(update.error.availableDiskBytes)}.`
-            : ''}
-        </p>
-      )}
-      {update.status === 'installing' && (
-        <p role="status">Preparing and verifying the update before restarting…</p>
-      )}
-      {update.status === 'downloading' && (
-        <p role="status">
-          Downloading and checking the update. Large releases may take a few minutes to check.
-        </p>
-      )}
       {update.channel === 'stable' && update.currentVersion.includes('-beta.') && (
         <p>
           You will stay on this version until a newer stable release is available. Switching
@@ -4487,7 +5477,7 @@ function AppUpdateSettings({
       <Button
         disabled={
           !update.enabled ||
-          ['checking', 'downloading', 'ready', 'installing'].includes(update.status)
+          ['checking', 'starting', 'downloading', 'ready', 'installing'].includes(status)
         }
         onClick={() => void apply(window.browser.checkForAppUpdate())}
       >
@@ -4506,12 +5496,18 @@ function AppUpdateDialog({
   dialogRef,
   update,
   setUpdate,
+  status,
+  actionError,
+  downloadUpdate,
   later,
   openSettings,
 }: {
   dialogRef: RefObject<HTMLElement | null>;
   update: AppUpdateSnapshot;
   setUpdate: (value: AppUpdateSnapshot) => void;
+  status: UpdateDisplayStatus;
+  actionError?: string;
+  downloadUpdate: () => void;
   later: () => void;
   openSettings: () => void;
 }) {
@@ -4520,7 +5516,18 @@ function AppUpdateDialog({
     operation.then(setUpdate).catch((error: unknown) => {
       window.alert(error instanceof Error ? error.message : 'The update action failed.');
     });
-  const ready = update.status === 'ready';
+  const ready = status === 'ready';
+  const available = status === 'available';
+  const failed = status === 'error';
+  const cancelled = status === 'cancelled';
+  const canRetry = (failed || cancelled) && !actionError && canDownloadUpdate(candidate);
+  const previousStatus = useRef(status);
+  useLayoutEffect(() => {
+    if (previousStatus.current === status) return;
+    previousStatus.current = status;
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.contains(document.activeElement)) dialog.focus();
+  }, [dialogRef, status]);
   return (
     <div className="local-ai-dialog-backdrop" data-trusted-overlay="true">
       <section
@@ -4528,13 +5535,33 @@ function AppUpdateDialog({
         className="hf-install-dialog app-update-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label={ready ? 'Application update ready' : 'Application update available'}
+        aria-label={
+          ready
+            ? 'Application update ready'
+            : available
+              ? 'Application update available'
+              : failed
+                ? 'Application update failed'
+                : cancelled
+                  ? 'Application update cancelled'
+                  : 'Application update progress'
+        }
         tabIndex={-1}
       >
         <header>
           <div>
             <span className="ui-eyebrow">Application update</span>
-            <h2>{ready ? 'Ready to install' : 'A new Oryn version is available'}</h2>
+            <h2>
+              {ready
+                ? 'Ready to install'
+                : available
+                  ? 'A new Oryn version is available'
+                  : failed
+                    ? 'The update did not finish'
+                    : cancelled
+                      ? 'Download cancelled'
+                      : 'Updating Oryn'}
+            </h2>
           </div>
         </header>
         <dl className="hf-install-facts">
@@ -4557,20 +5584,27 @@ function AppUpdateDialog({
             <dd>{formatBytes(candidate.requiredFreeBytes)}</dd>
           </div>
         </dl>
-        {candidate.releaseNotes && <p className="app-update-notes">{candidate.releaseNotes}</p>}
+        {(available || ready) && candidate.releaseNotes && (
+          <p className="app-update-notes">{candidate.releaseNotes}</p>
+        )}
         {update.restartBlockingReason && <p role="alert">{update.restartBlockingReason}</p>}
-        <p className="hf-security-note">
-          {ready
-            ? 'Oryn will restart only when you choose. Active Local AI work, downloads, unsaved artifacts, or a page that blocks closing will postpone installation.'
-            : 'Nothing is downloaded until you approve this version. You can be reminded later or skip only this version.'}
-        </p>
+        {(available || ready) && (
+          <p className="hf-security-note">
+            {ready
+              ? 'Oryn will restart only when you choose. Active Local AI work, downloads, unsaved artifacts, or a page that blocks closing will postpone installation.'
+              : 'Nothing is downloaded until you approve this version. You can be reminded later or skip only this version.'}
+          </p>
+        )}
+        {!cancelled && (
+          <AppUpdateFeedback status={status} update={update} actionError={actionError} />
+        )}
         <footer>
           <Button
             variant="ghost"
             onClick={() => {
+              if (!available) later();
               openSettings();
-              if (ready) later();
-              else void apply(window.browser.deferAppUpdate(candidate.version));
+              if (available) void apply(window.browser.deferAppUpdate(candidate.version));
             }}
           >
             Update settings
@@ -4594,7 +5628,7 @@ function AppUpdateDialog({
                 Restart and install
               </Button>
             </>
-          ) : (
+          ) : available ? (
             <>
               <Button onClick={() => void apply(window.browser.skipAppUpdate(candidate.version))}>
                 Skip this version
@@ -4603,20 +5637,26 @@ function AppUpdateDialog({
                 Remind me later
               </Button>
               <Button
-                disabled={!candidate.approvalId}
+                disabled={!canDownloadUpdate(candidate)}
                 variant="primary"
-                onClick={() =>
-                  void apply(
-                    window.browser.downloadAppUpdate(
-                      candidate.version,
-                      false,
-                      candidate.approvalId,
-                    ),
-                  )
-                }
+                onClick={downloadUpdate}
               >
                 Download update
               </Button>
+            </>
+          ) : (
+            <>
+              {status === 'downloading' && (
+                <Button onClick={() => void apply(window.browser.cancelAppUpdateDownload())}>
+                  Cancel download
+                </Button>
+              )}
+              {canRetry && (
+                <Button variant="primary" onClick={downloadUpdate}>
+                  Retry download
+                </Button>
+              )}
+              <Button onClick={later}>Continue browsing</Button>
             </>
           )}
         </footer>
@@ -4665,6 +5705,7 @@ function BookmarksManager({
     <div className="bookmarks-manager">
       <div className="panel-actions bookmark-manager-toolbar">
         <input
+          data-sheet-initial-focus
           aria-label="Search bookmarks"
           placeholder="Search bookmarks"
           value={query}
@@ -5118,6 +6159,7 @@ function SiteControls({
           <label key={permission}>
             {permission}
             <select
+              data-sheet-initial-focus
               value={decision}
               disabled={!data.siteContext}
               onChange={(event) =>
@@ -5479,7 +6521,12 @@ function useFocusTrap(
         ref.current?.querySelectorAll<HTMLElement>(
           'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [contenteditable="true"], [tabindex]:not([tabindex="-1"])',
         ) ?? [],
-      ).filter((element) => element.getClientRects().length > 0 && !element.closest('[inert]'));
+      ).filter(
+        (element) =>
+          element.getAttribute('tabindex') !== '-1' &&
+          element.getClientRects().length > 0 &&
+          !element.closest('[inert]'),
+      );
     const frame = requestAnimationFrame(() => {
       if (!ref.current?.contains(document.activeElement)) focusable()[0]?.focus();
     });
@@ -5525,93 +6572,187 @@ function DownloadsPanel({ data }: { data: BrowserCoreDataSnapshot }) {
       .catch((error: Error) => setError(error.message));
   };
   return (
-    <div className="item-list" aria-label="Downloads">
-      <p>Default folder: {directory ?? 'System Downloads folder'}</p>
-      <button
-        onClick={() =>
-          void window.browser
-            .chooseDownloadDirectory()
-            .then(setDirectory)
-            .catch((error: Error) => setError(error.message))
-        }
-      >
-        Choose download folder
-      </button>
-      {error && <p role="alert">{error}</p>}
-      {data.downloads.map((item) => (
-        <article key={item.downloadId}>
-          <div className="item-main">
-            <strong>{item.filename}</strong>
-            <span role="status">
-              {item.state} · {formatBytes(item.receivedBytes)}
-              {item.totalBytes > 0 ? ` / ${formatBytes(item.totalBytes)}` : ' · Size unknown'}
-            </span>
-            {item.state === 'completed' && item.openState !== 'ready' && (
-              <span role={item.openState === 'error' ? 'alert' : 'status'}>
-                {item.openState === 'pending'
-                  ? 'Checking macOS quarantine…'
-                  : item.openError === 'file-changed'
-                    ? 'The downloaded file changed. Check it again before opening.'
-                    : item.openError === 'file-unavailable'
-                      ? 'The downloaded file is unavailable.'
-                      : item.openError === 'open-failed'
-                        ? 'The file could not be opened.'
-                        : item.openError === 'quarantine'
-                          ? 'macOS quarantine could not be verified. Retry the file check.'
-                          : 'Check the downloaded file before opening.'}
-              </span>
-            )}
-            {item.totalBytes > 0 && (
-              <progress
-                aria-label={`${item.filename} progress`}
-                max={item.totalBytes}
-                value={item.receivedBytes}
+    <div className="downloads-panel">
+      <div className="downloads-folder">
+        <div>
+          <span>Default folder</span>
+          <strong title={directory}>{directory ?? 'System Downloads folder'}</strong>
+        </div>
+        <Button
+          size="sm"
+          icon="folder-open"
+          data-sheet-initial-focus
+          onClick={() => {
+            setError('');
+            void window.browser
+              .chooseDownloadDirectory()
+              .then(setDirectory)
+              .catch((error: Error) => setError(error.message));
+          }}
+        >
+          Choose download folder
+        </Button>
+      </div>
+      {error && (
+        <p className="downloads-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="downloads-list" aria-label="Downloads">
+        {data.downloads.map((item) => (
+          <DownloadRow key={item.downloadId} item={item} act={act} />
+        ))}
+        {!data.downloads.length && <UIEmptyState icon="download" title="No downloads yet" />}
+      </div>
+      {data.downloads.length > 0 && (
+        <p className="downloads-note">Removing a record keeps the downloaded file.</p>
+      )}
+    </div>
+  );
+}
+
+const downloadCheckErrors = {
+  'file-changed': 'The downloaded file changed. Check it again before opening.',
+  'file-unavailable': 'The downloaded file is unavailable.',
+  'open-failed': 'The file could not be opened.',
+  quarantine: 'macOS quarantine could not be verified. Retry the file check.',
+};
+
+function DownloadRow({
+  item,
+  act,
+}: {
+  item: BrowserCoreDataSnapshot['downloads'][number];
+  act: (id: string, action: string) => void;
+}) {
+  const completed = item.state === 'completed';
+  const paused = item.state === 'paused';
+  const transferring = item.state === 'progressing' || paused;
+  const checking = item.openState === 'pending';
+  const ready = item.openState === 'ready';
+  const run = (action: string) => () => act(item.downloadId, action);
+
+  return (
+    <article className="download-row">
+      <div className="download-summary">
+        <strong title={item.filename}>{item.filename}</strong>
+        <div className="download-status" role="status">
+          <span className="download-state" data-state={item.state}>
+            {item.state === 'progressing' ? 'Downloading' : item.state}
+          </span>
+          {' · '}
+          {formatBytes(item.receivedBytes)}
+          {!completed &&
+            (item.totalBytes > 0 ? ` / ${formatBytes(item.totalBytes)}` : ' · Size unknown')}
+        </div>
+      </div>
+      <div className="download-actions" role="group" aria-label={`Actions for ${item.filename}`}>
+        {transferring ? (
+          <>
+            <DownloadIconButton
+              icon={paused ? 'play' : 'pause'}
+              label={paused ? 'Resume' : 'Pause'}
+              tone="accent"
+              onClick={run(paused ? 'resume' : 'pause')}
+            />
+            <DownloadIconButton
+              icon="close"
+              label="Cancel download"
+              tone="danger"
+              onClick={run('cancel')}
+            />
+          </>
+        ) : (
+          <>
+            {completed ? (
+              <>
+                <DownloadIconButton
+                  icon="external-link"
+                  label="Open file"
+                  tone="accent"
+                  disabled={!ready}
+                  onClick={run('open')}
+                />
+                {!ready && !checking && (
+                  <DownloadIconButton
+                    icon="refresh"
+                    label="Retry file check"
+                    tone="accent"
+                    onClick={run('check')}
+                  />
+                )}
+                <DownloadIconButton
+                  icon="folder-open"
+                  label="Show in Finder"
+                  onClick={run('reveal')}
+                />
+              </>
+            ) : (
+              <DownloadIconButton
+                icon="refresh"
+                label="Retry download"
+                tone="accent"
+                onClick={run('retry')}
               />
             )}
-            <div className="browser-dialog-actions">
-              {['progressing', 'paused'].includes(item.state) ? (
-                <>
-                  <button
-                    onClick={() =>
-                      act(item.downloadId, item.state === 'paused' ? 'resume' : 'pause')
-                    }
-                  >
-                    {item.state === 'paused' ? 'Resume' : 'Pause'}
-                  </button>
-                  <button onClick={() => act(item.downloadId, 'cancel')}>Cancel download</button>
-                </>
-              ) : (
-                <>
-                  {item.state === 'completed' ? (
-                    <>
-                      <button
-                        disabled={item.openState !== 'ready'}
-                        onClick={() => act(item.downloadId, 'open')}
-                      >
-                        Open file
-                      </button>
-                      {item.openState !== 'ready' && item.openState !== 'pending' && (
-                        <button onClick={() => act(item.downloadId, 'check')}>
-                          Retry file check
-                        </button>
-                      )}
-                      <button onClick={() => act(item.downloadId, 'reveal')}>Show in Finder</button>
-                    </>
-                  ) : (
-                    <button onClick={() => act(item.downloadId, 'retry')}>Retry download</button>
-                  )}
-                  <button onClick={() => act(item.downloadId, 'remove')}>Remove record</button>
-                </>
-              )}
-            </div>
-          </div>
-        </article>
-      ))}
-      {!data.downloads.length && <EmptyState text="No downloads yet" />}
-      <p>
-        Removing a record keeps the downloaded file. Interrupted downloads may require a new
-        transfer.
-      </p>
-    </div>
+            <DownloadIconButton
+              icon="trash"
+              label="Remove record"
+              tone="danger"
+              onClick={run('remove')}
+            />
+          </>
+        )}
+      </div>
+      {transferring && item.totalBytes > 0 && (
+        <div className="download-progress">
+          <ProgressBar
+            label={`${item.filename} progress`}
+            max={item.totalBytes}
+            value={item.receivedBytes}
+          />
+        </div>
+      )}
+      {completed && !ready && (
+        <p className="download-check" role={item.openState === 'error' ? 'alert' : 'status'}>
+          {checking
+            ? 'Checking macOS quarantine…'
+            : item.openError
+              ? downloadCheckErrors[item.openError]
+              : 'Check the downloaded file before opening.'}
+        </p>
+      )}
+    </article>
+  );
+}
+
+function DownloadIconButton({
+  icon,
+  label,
+  tone,
+  disabled,
+  onClick,
+}: {
+  icon: IconName;
+  label: string;
+  tone?: 'accent' | 'danger';
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <span className="download-action">
+      <IconButton
+        type="button"
+        icon={icon}
+        label={label}
+        title=""
+        data-tone={tone}
+        disabled={disabled}
+        onClick={onClick}
+      />
+      <span className="download-action-tooltip" aria-hidden="true">
+        {label}
+      </span>
+    </span>
   );
 }

@@ -195,7 +195,9 @@ describe('BrowserSessionStore', () => {
     expect(new BrowserSessionStore(paths.session).getRestoreState().openTabs).toEqual([tab]);
     sessions.pushRecentlyClosed(tab);
     sessions.saveOpenTabs([], 0);
-    expect(new BrowserSessionStore(paths.session).listRecentlyClosed()).toEqual([{ url: tab.url }]);
+    expect(new BrowserSessionStore(paths.session).listRecentlyClosed()).toEqual([
+      expect.objectContaining({ url: tab.url, closureId: expect.stringMatching(/^closure_/) }),
+    ]);
     expect(readFileSync(paths.session, 'utf8')).not.toContain(tab.favicon);
   });
 
@@ -210,8 +212,57 @@ describe('BrowserSessionStore', () => {
       openTabs: [{ url: 'https://one.example/' }, { url: 'https://two.example/' }],
       activeIndex: 1,
     });
-    expect(restored.popRecentlyClosed()).toEqual({ url: 'https://closed.example/' });
+    const [closed] = restored.listRecentlyClosed();
+    expect(closed?.url).toBe('https://closed.example/');
+    const state = restored.getRestoreState();
+    restored.saveOpenTabs(state.openTabs, state.activeIndex, closed!.closureId);
     expect(new BrowserSessionStore(paths.session).listRecentlyClosed()).toEqual([]);
+  });
+
+  it('gives duplicate legacy close events distinct IDs that survive removal and restart', () => {
+    const paths = profile();
+    const sessions = new BrowserSessionStore(paths.session);
+    sessions.saveOpenTabs([{ url: 'https://open.example/' }], 0);
+    const duplicate = { url: 'https://same.example/', title: 'Same title' };
+    writeFileSync(
+      paths.session,
+      JSON.stringify({
+        version: 1,
+        openTabs: [{ url: 'https://open.example/' }],
+        activeIndex: 0,
+        recentlyClosed: [duplicate, duplicate],
+      }),
+    );
+
+    const [fresh, older] = sessions.listRecentlyClosed();
+    expect(fresh?.closureId).not.toBe(older?.closureId);
+    expect(new BrowserSessionStore(paths.session).listRecentlyClosed()).toEqual([fresh, older]);
+    const state = sessions.getRestoreState();
+    sessions.saveOpenTabs(state.openTabs, state.activeIndex, older!.closureId);
+    sessions.saveOpenTabs(state.openTabs, state.activeIndex, older!.closureId);
+    expect(new BrowserSessionStore(paths.session).listRecentlyClosed()).toEqual([fresh]);
+    expect(sessions.getRestoreState().openTabs).toEqual([{ url: 'https://open.example/' }]);
+  });
+
+  it('keeps bounded metadata and drops inaccessible destinations and URL credentials', () => {
+    const sessions = new BrowserSessionStore(profile().session);
+    sessions.pushRecentlyClosed({ url: 'data:text/plain,private-content' });
+    sessions.pushRecentlyClosed({ url: 'oryn://model/abcdefghijklmnopqrstuvwxyz123456' });
+    sessions.pushRecentlyClosed({
+      url: 'https://name:secret@example.com/',
+      title: 'x'.repeat(800),
+      tabId: 'old-tab',
+      pinned: true,
+    });
+    const entries = sessions.listRecentlyClosed();
+    expect(entries).toEqual([
+      expect.objectContaining({
+        url: 'https://example.com/',
+        title: 'x'.repeat(512),
+        pinned: true,
+      }),
+    ]);
+    expect(entries[0]).not.toHaveProperty('tabId');
   });
 });
 

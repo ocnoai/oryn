@@ -26,6 +26,22 @@ export function isOrynNewTabURL(value: string): boolean {
   }
 }
 
+export function normalizeBookmarkURL(value: string): string | undefined {
+  if (value.length > 8192) return undefined;
+  try {
+    const url = new URL(value);
+    if (
+      url.href.length > 8192 ||
+      !['http:', 'https:', 'file:'].includes(url.protocol) ||
+      (url.protocol === 'file:' && url.hostname && url.hostname !== 'localhost')
+    )
+      return undefined;
+    return url.href;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createOrynModelWorkspaceURL(reference: string): string {
   if (!OPAQUE_WORKSPACE_REFERENCE.test(reference)) throw new Error('INVALID_WORKSPACE_REFERENCE');
   return `${ORYN_SCHEME}://${ORYN_MODEL_WORKSPACE_HOST}/${reference}`;

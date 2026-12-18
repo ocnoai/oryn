@@ -3,14 +3,14 @@
     "kind": "runtime-pack",
     "schemaVersion": 1,
     "packId": "oryn.llama-cpp",
-    "version": "0.6.0",
+    "version": "0.7.0",
     "publisher": "oryn.first-party",
     "abi": "1",
     "runtime": {
       "kind": "python",
       "entrypoint": "oryn_engine.runtime_packs.llama_cpp_worker"
     },
-    "dependencyClosure": "llama.cpp-v1.1.0-b12774-17152752-mtmd3-translation1-pillow12.3-abi1",
+    "dependencyClosure": "llama.cpp-v1.2.0-b13368-7b923e60-mtmd3-translation1-pillow12.3-abi1",
     "runners": [
       {
         "runnerId": "llama.cpp.chat",
@@ -47,7 +47,7 @@
   "integrity": {
     "algorithm": "rsa-sha256",
     "keyId": "oryn-sprint47-development-2026",
-    "digest": "95a4d6e6e7594ad3fcc1c185fe37cde8c3308fbe571655f42aac7b129f457b85",
-    "signature": "a+Fgt2pZdldluRx/oNe+NmJ0arjCt8ESOWa33bGRfKjKtpDHPj6w1dAdhOOOF4ogeB8MAI4k1ZVkWRRBD/voEStCEI6lUud6/pFpXNYRXoiQh/j8ssrp+wM4i5yI1lT7u7rqUkAAVp+jYz6I4YhxZ3GW/ECJQ/MUIyKC5cL/d06W6QO41fPXATLIVzicmaUhpGpKdBdsAMmNxmyD1vsZ+6FqDW6KV8MY+mNMNxDiwXkxUsuf9ro/26mQoPKfsGCYnnKREZaeTFmYdLnrD1kvum9EVdVNs2pZWgvYoD/7zfuDVan8ZaQ1AvKziOiiNcgrh8Mysfz17eu1y1xE449xlZjmyhTFak+Vvtjh8PIWBjWahcgxHIEVPXIl75kB0tI86cXIoOieJ2tnei0cVZrZ5HnwplUAqKVrEACHwnG4VJBJ+v3aF+iNE4Xhy9BbGF/MeUfmrcWvc5FZMqO7qzLOBWpZR9gY+3YowbNH8QNl0pt5aDRNaobW1viWwF+Gkv21"
+    "digest": "b9b2ace57d5370a75ad5215790fb0c17711cdcee86c6c44c8ceca5ac381f6f5d",
+    "signature": "tc2AcGyrqd0V1iKqnpuGfdH9ZTITPNVynJTi6FnORPmC2zPr5t+Tihqz0fViBO0s7DgcKeSjRTb1s/eYVvB7EMNWfL5372GWKg8gA6L4N3uw1XAfgpr75xJaO9g2KywywEgp5M2GzizpHWkeBG3BUZrEiBXyOgjKpK7/zVf+nlajleHy+nuH4NsSNYatLEhdxv09sGsYRtwY9oyMaTcAXh1nLYOt7JUdQlwosAI54DBmR98iE/WhEkKbouEgXaksV845zSFg3+/1v/m+QYt2LfdxGrufi0X+cFBQ3mu9rnP7TMVdKyo/6dH1TgKuzpTzvu90/W3XwKzjJU1VUV83+ro+gvpqkJ34lLovExiPrKg+r5a3IWc5RiK6v19c1OELk3Ji2AaFybesHo6QCJvMOTrpWWNEvz8cZShbxK4+siAnN9SNiSVZuiJxOqHNTlJYsq6EmFDmfS+OYiX7gZfCDnwzLSWkfGhYx6D/xc97fle8T4hv6GN1OF1h+6aA3ToU"
   }
 }

@@ -146,13 +146,14 @@ notarization, hardened runtime and final app/ZIP verification remain required. I
 build with updates enabled is a manual operation.
 
 The packaged runtime is CPython 3.12.16 with lock-pinned Oryn Engine, Oryn Protocol, PyTorch,
-Transformers, and the shared MLX 0.32.4 foundation. It launches with Python isolated mode, ignores
+Transformers, and the shared MLX 0.32.5 foundation. It launches with Python isolated mode, ignores
 source-checkout Engine overrides, and fails closed if its macOS Engine or runtime-pack sandbox
 profile is missing. Model weights are never included and remain downloaded on demand into the
 application-support profile.
 
-The runtime uses Python 3.12. MFLUX includes Pillow 13 in its own pack; the base runtime uses
-Pillow 12.3 with reviewed image preprocessing and mask output. Speech and music packs retain
+The runtime uses Python 3.12. MFLUX includes Pillow 13 and its compatible Transformers
+5.24.1 and Hugging Face Hub 1.33.0 dependencies in its own pack. The base runtime uses Pillow 12.3
+with reviewed image preprocessing and mask output. Speech and music packs retain
 their upstream-compatible Transformers and PyTorch closures independently of the base engines.
 
 Packaging never publishes. Separate candidate and publication workflows enforce signing,

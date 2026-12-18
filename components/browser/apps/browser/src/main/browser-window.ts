@@ -6,6 +6,7 @@ import {
   dialog,
   BrowserWindow,
   Menu,
+  nativeTheme,
   screen,
   shell,
   WebContentsView,
@@ -29,6 +30,7 @@ import {
 } from './tab-manager';
 import { migrateLegacyDevelopmentStartURL } from '../shared/browser-urls';
 import { createOrynModelWorkspaceURL } from '../shared/browser-urls';
+import { resolveSidebarLayout } from '../shared/sidebar-layout';
 import {
   IPC,
   TAB_SEARCH_SHORTCUT,
@@ -36,12 +38,16 @@ import {
   type BrowserChromeLayout,
   type BrowserExperienceCommand,
   type BrowserPassiveOverlayLayout,
+  type BrowserReloadMode,
   type BrowserWindowState,
   type TrustedModelOperation,
 } from '../shared/ipc';
 import { HuggingFacePageActionController } from './model-page/hugging-face-page-action-controller';
 import { SidebarWebAppController } from './sidebar-web-app-controller';
 import { ConnectionSecurityObserver } from './connection-security';
+import { PublisherSavePrompt } from './publisher-save-prompt';
+import type { SavedLoginVault } from './saved-login-vault';
+import { normalizeSavedLoginOrigin } from '../shared/saved-logins';
 import { TRUSTED_BROWSER_UI_URL, registerTrustedBrowserUI } from './trusted-browser-ui';
 import type { CaptureAccessSnapshot } from './data/capture-access-registry';
 import { ExternalApplicationHandoff } from './external-application-handoff';
@@ -71,6 +77,7 @@ function normalizeTrustedUIURL(value: string): string {
 }
 
 export interface BrowserWindowControllerOptions {
+  transferredTab?: { source: TabManager; tabId: string };
   captureAccess?: () => CaptureAccessSnapshot[];
   loadTrustedUI?: boolean;
   openWindow?: (url?: string) => void;
@@ -78,13 +85,18 @@ export interface BrowserWindowControllerOptions {
   privateMode?: boolean;
   session?: Electron.Session;
   openPrivateWindow?: (url?: string) => void;
+  savedLoginVault?: () => SavedLoginVault;
+  publisherSaveOrigin?: string;
 }
 
 export class BrowserWindowController {
+  private tabSearchFocusOrigin?: WebContents;
   get isPrivate(): boolean {
     return this.options.privateMode === true;
   }
   private readonly connectionObservers = new Map<number, ConnectionSecurityObserver>();
+  private readonly publisherSavePrompt?: PublisherSavePrompt;
+  private activeViewRevision = 0;
   readonly window: BrowserWindow;
   readonly trustedView: WebContentsView;
   readonly passiveOverlayView: WebContentsView;
@@ -270,7 +282,11 @@ export class BrowserWindowController {
             });
         });
       },
-      onActiveViewChanged: () => this.raiseTrustedView(),
+      onActiveViewChanged: () => {
+        this.activeViewRevision++;
+        this.publisherSavePrompt?.cancel();
+        this.raiseTrustedView();
+      },
     });
     this.huggingFacePageAction = new HuggingFacePageActionController(engine, () => {
       const tab = this.tabs.getActiveTab();
@@ -296,7 +312,22 @@ export class BrowserWindowController {
     this.tabs.on('state-changed', () => {
       this.huggingFacePageAction.activeTabChanged();
       this.publishState();
+      this.publisherSavePrompt?.update();
     });
+    if (!this.isPrivate && options.savedLoginVault) {
+      this.publisherSavePrompt = new PublisherSavePrompt({
+        origin: options.publisherSaveOrigin,
+        getTarget: () => (this.window.isFocused() ? this.savedLoginTarget() : undefined),
+        getVault: options.savedLoginVault,
+        publish: (offer) => {
+          if (this.trustedWebContents.isDestroyed()) return;
+          this.trustedWebContents.send(IPC.savedLoginSaveOfferChanged, offer);
+          if (offer && !this.chromeCoversWindow) this.trustedWebContents.focus();
+        },
+      });
+      this.window.on('focus', () => this.publisherSavePrompt?.update());
+      this.window.on('blur', () => this.publisherSavePrompt?.cancel());
+    }
     this.huggingFacePageAction.on('changed', () => this.publishState());
     this.huggingFacePageAction.on('operation-changed', (operation: TrustedModelOperation) => {
       this.publishModelOperation(operation);
@@ -318,7 +349,11 @@ export class BrowserWindowController {
       for (const [contents, target] of trustedTargets) void contents.loadURL(target);
     }
 
-    this.tabs.batch(() => this.restoreTabs());
+    this.tabs.batch(() => {
+      const transfer = this.options.transferredTab;
+      if (transfer) transfer.source.transferTabTo(transfer.tabId, this.tabs);
+      else this.restoreTabs();
+    });
     const activeSidebarApp = browserData.experience.read().sidebar.activeAppId;
     if (activeSidebarApp && !this.isPrivate) this.sidebarApps.open(activeSidebarApp);
     this.huggingFacePageAction.activeTabChanged();
@@ -330,6 +365,61 @@ export class BrowserWindowController {
 
   connectionSnapshot() {
     return this.connectionObservers.get(this.activeWebsiteWebContents.id)?.snapshot();
+  }
+
+  private savedLoginConnection(contents: WebContents) {
+    if (this.isPrivate || contents !== this.activeWebsiteWebContents || contents.isDevToolsOpened())
+      return undefined;
+    const observer = this.connectionObservers.get(contents.id);
+    const snapshot = observer?.snapshot();
+    if (
+      !observer?.isAvailable ||
+      snapshot?.state !== 'secure' ||
+      snapshot.url !== contents.mainFrame.url
+    )
+      return undefined;
+    return { observer, revision: this.activeViewRevision };
+  }
+
+  savedLoginTarget() {
+    try {
+      if (this.window.isDestroyed() || this.isPrivate) return undefined;
+      const contents = this.activeWebsiteWebContents;
+      if (contents.isDestroyed() || contents.isLoadingMainFrame()) return undefined;
+      const url = contents.mainFrame.url;
+      const origin = normalizeSavedLoginOrigin(url);
+      const tabId = this.activeTabId;
+      const documentId = this.callerContexts.getDocumentId(contents);
+      const connection = this.savedLoginConnection(contents);
+      if (
+        !origin ||
+        !connection ||
+        !this.callerContexts.hasDocumentAuthority(tabId, contents.id, documentId)
+      )
+        return undefined;
+      return {
+        key: JSON.stringify([
+          this.window.id,
+          tabId,
+          contents.id,
+          documentId,
+          url,
+          connection.revision,
+        ]),
+        origin,
+        url,
+        tabId,
+        contentsId: contents.id,
+        send: connection.observer.sendCommand.bind(connection.observer),
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  async respondToSavedLoginSaveOffer(id: unknown, decision: unknown): Promise<boolean> {
+    if (!this.publisherSavePrompt) throw new Error('SAVED_LOGINS_UNAVAILABLE');
+    return this.publisherSavePrompt.respond(id, decision);
   }
 
   refreshCaptureState(): void {
@@ -351,15 +441,42 @@ export class BrowserWindowController {
     if (!contents.debugger) return;
     const existing = this.connectionObservers.get(contents.id);
     if (existing) return existing.ready;
-    const observer = new ConnectionSecurityObserver(contents, () => {
-      this.publishState();
-      if (!this.trustedWebContents.isDestroyed())
-        this.trustedWebContents.send(IPC.browserDataChanged);
-    });
+    const contentsId = contents.id;
+    const observer = new ConnectionSecurityObserver(
+      contents,
+      () => {
+        this.publishState();
+        this.publisherSavePrompt?.update();
+        if (!this.trustedWebContents.isDestroyed())
+          this.trustedWebContents.send(IPC.browserDataChanged);
+      },
+      {
+        onCdpMessage: (method, params, sessionId) => {
+          if (!sessionId) this.publisherSavePrompt?.observeNetwork(contentsId, method, params);
+        },
+      },
+    );
     this.connectionObservers.set(contents.id, observer);
+    if (this.publisherSavePrompt) {
+      contents.on('did-start-navigation', (_event, url, isSameDocument, isMainFrame) => {
+        if (isMainFrame && !isSameDocument)
+          this.publisherSavePrompt?.navigationStarted(contentsId, url);
+      });
+      contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+        if (isMainFrame) this.publisherSavePrompt?.navigationStarted(contentsId, url, true);
+      });
+      contents.on('devtools-opened', () =>
+        this.publisherSavePrompt?.contentsUnavailable(contentsId),
+      );
+      contents.on('devtools-closed', () => this.publisherSavePrompt?.update());
+      contents.on('render-process-gone', () =>
+        this.publisherSavePrompt?.contentsUnavailable(contentsId),
+      );
+    }
     contents.once('destroyed', () => {
+      this.publisherSavePrompt?.contentsUnavailable(contentsId);
       observer.dispose();
-      this.connectionObservers.delete(contents.id);
+      this.connectionObservers.delete(contentsId);
     });
     return observer.ready;
   }
@@ -416,6 +533,10 @@ export class BrowserWindowController {
     );
     return {
       privateMode: this.isPrivate,
+      visualAccessibility: {
+        increaseContrast: nativeTheme.shouldUseHighContrastColors,
+        reduceTransparency: nativeTheme.prefersReducedTransparency,
+      },
       activeTabId: activeTab?.tabId ?? '',
       captureAccess: this.options.captureAccess?.() ?? this.browserData.captureSnapshot(),
       tabs: tabs.map((tab) => ({
@@ -509,7 +630,7 @@ export class BrowserWindowController {
         this.tabs.mute(command.tabId, command.muted);
         break;
       case 'tab-reorder':
-        this.tabs.reorder(command.tabId, command.beforeTabId);
+        this.tabs.reorder(command.tabId, command.beforeTabId, command.afterTabId, command.islandId);
         break;
       case 'tab-pin':
         this.tabs.setPinned(command.tabId, command.pinned);
@@ -558,11 +679,13 @@ export class BrowserWindowController {
       case 'sidebar-tool-open':
         if (experience.read().sidebar.activeAppId) this.sidebarApps.open();
         if (command.toolId === 'tab-search') {
-          this.trustedWebContents.send(IPC.browserOpenTabSearch);
+          this.showTabSearch(this.sidebarView.webContents);
         } else {
+          this.trustedWebContents.focus();
           this.trustedWebContents.send(
             IPC.browserOpenPanel,
             command.toolId === 'resources' ? 'local-ai' : command.toolId,
+            true,
           );
         }
         break;
@@ -714,8 +837,34 @@ export class BrowserWindowController {
     await this.tabs.closeTab(tabId);
   }
 
-  reopenRecentlyClosed(): string | undefined {
-    return this.tabs.reopenRecentlyClosed()?.tabId;
+  reopenRecentlyClosed(closureId?: string): string | undefined {
+    return this.tabs.reopenRecentlyClosed(closureId)?.tabId;
+  }
+
+  refreshBrowsingHistory(): void {
+    this.publishState();
+    if (!this.trustedWebContents.isDestroyed())
+      this.trustedWebContents.send(IPC.browserDataChanged);
+  }
+
+  closeTabSearch(restoreFocus: boolean): void {
+    const origin = this.tabSearchFocusOrigin;
+    this.tabSearchFocusOrigin = undefined;
+    if (
+      restoreFocus &&
+      origin &&
+      !origin.isDestroyed() &&
+      (origin !== this.sidebarView.webContents || this.sidebarView.getVisible())
+    )
+      origin.focus();
+  }
+
+  private showTabSearch(origin: WebContents): void {
+    if (origin !== this.trustedWebContents) {
+      this.tabSearchFocusOrigin = origin;
+      this.trustedWebContents.focus();
+    }
+    this.trustedWebContents.send(IPC.browserOpenTabSearch);
   }
 
   navigate(input: string): void {
@@ -730,8 +879,8 @@ export class BrowserWindowController {
     this.tabs.forward();
   }
 
-  reload(): void {
-    this.tabs.reload();
+  reload(mode?: BrowserReloadMode): void | Promise<void> {
+    return this.tabs.reload(mode);
   }
 
   stop(): void {
@@ -859,12 +1008,12 @@ export class BrowserWindowController {
     const bounds = tab.view.getBounds();
     const chromeBounds = this.trustedView.getBounds();
     const pageX = Math.round(x + chromeBounds.x - bounds.x);
-    const pageY = Math.round(y - bounds.y);
-    if (pageX < 0 || pageY < 0 || pageX >= bounds.width || pageY >= bounds.height) return;
+    const pageY = Math.round(y + chromeBounds.y - bounds.y);
     this.chromeCoversWindow = false;
     this.chromeAllowsSidebarInteraction = false;
     this.trustedWebContents.send(IPC.browserOpenPanel, null);
     this.layoutViews();
+    if (pageX < 0 || pageY < 0 || pageX >= bounds.width || pageY >= bounds.height) return;
     const contents = tab.view.webContents;
     contents.focus();
     contents.sendInputEvent({ type: 'mouseDown', x: pageX, y: pageY, button, clickCount: 1 });
@@ -893,8 +1042,11 @@ export class BrowserWindowController {
   }
 
   private installEventHandlers(): void {
+    const appearanceChanged = () => this.publishState();
+    nativeTheme.on('updated', appearanceChanged);
     this.window.on('resize', () => {
       this.layoutViews();
+      this.sendSidebarResizeState();
       this.scheduleWindowPlacementSave();
     });
     this.window.on('move', () => this.scheduleWindowPlacementSave());
@@ -923,6 +1075,8 @@ export class BrowserWindowController {
         });
     });
     this.window.on('closed', () => {
+      nativeTheme.removeListener('updated', appearanceChanged);
+      this.publisherSavePrompt?.cancel();
       for (const observer of this.connectionObservers.values()) observer.dispose();
       this.connectionObservers.clear();
       if (this.windowPlacementSaveTimer) clearTimeout(this.windowPlacementSaveTimer);
@@ -1051,7 +1205,14 @@ export class BrowserWindowController {
       if (input.type !== 'keyDown') {
         return;
       }
-      if (this.handleKeyboardInput(input)) {
+      if (
+        input.key === 'Escape' &&
+        contents === this.trustedWebContents &&
+        this.chromeCoversWindow
+      ) {
+        return;
+      }
+      if (this.handleKeyboardInput(input, contents)) {
         event.preventDefault();
       }
     });
@@ -1088,7 +1249,7 @@ export class BrowserWindowController {
     });
   }
 
-  private handleKeyboardInput(input: Input): boolean {
+  private handleKeyboardInput(input: Input, contents: WebContents): boolean {
     const primary = process.platform === 'darwin' ? input.meta : input.control;
     const key = input.key.toLowerCase();
     if (primary && input.shift && key === 'n') {
@@ -1100,7 +1261,18 @@ export class BrowserWindowController {
       return true;
     }
     if (primary && input.shift && key === 't') {
-      this.reopenRecentlyClosed();
+      // Creating a WebContentsView during Chromium's synchronous input callback can
+      // re-enter Chromium while it waits for the input decision.
+      setImmediate(() => {
+        if (this.window.isDestroyed()) return;
+        try {
+          const fromPage = this.tabs.getActiveTab()?.view.webContents === contents;
+          const reopened = this.reopenRecentlyClosed();
+          if (reopened && fromPage) this.tabs.getTab(reopened).view.webContents.focus();
+        } catch {
+          void this.pageActionFailed('The closed tab could not be reopened.');
+        }
+      });
       return true;
     }
     if (primary && key === 't') {
@@ -1108,7 +1280,17 @@ export class BrowserWindowController {
       return true;
     }
     if (primary && key === 'w') {
-      this.closeTab();
+      setImmediate(() => {
+        if (this.window.isDestroyed()) return;
+        const fromPage = this.tabs.getActiveTab()?.view.webContents === contents;
+        void this.closeTab()
+          .then(() => {
+            if (!fromPage || this.window.isDestroyed()) return;
+            const nextPage = this.tabs.getActiveTab()?.view.webContents;
+            if (nextPage !== contents) nextPage?.focus();
+          })
+          .catch(() => this.pageActionFailed('The tab could not be closed.'));
+      });
       return true;
     }
     if (primary && key === 'd') {
@@ -1122,7 +1304,7 @@ export class BrowserWindowController {
       return true;
     }
     if (primary && key === 'r') {
-      this.reload();
+      this.reload(input.shift ? 'hard' : 'normal');
       return true;
     }
     if (primary && key === 'f') {
@@ -1131,7 +1313,7 @@ export class BrowserWindowController {
     }
     const tabSearchShortcut = this.browserData.experience.read().tabSearchShortcut;
     if (tabSearchShortcut === TAB_SEARCH_SHORTCUT && primary && input.shift && key === 'a') {
-      this.trustedWebContents.send(IPC.browserOpenTabSearch);
+      this.showTabSearch(contents);
       return true;
     }
     if (primary && key === 'p') {
@@ -1162,7 +1344,12 @@ export class BrowserWindowController {
       this.tabs.activateByIndex(key === '9' ? -1 : Number(key) - 1);
       return true;
     }
-    if (key === 'escape' && this.activeWebsiteWebContents.isLoading()) {
+    if (
+      key === 'escape' &&
+      contents !== this.trustedWebContents &&
+      contents === this.tabs.getActiveTab()?.view.webContents &&
+      contents.isLoading()
+    ) {
       this.stop();
       return true;
     }
@@ -1175,17 +1362,16 @@ export class BrowserWindowController {
     const sidebar = this.browserData.experience.read().sidebar;
     const railWidth = sidebar.visible ? sidebar.width : 0;
     const panelOpen = Boolean(sidebar.activeAppId);
-    const panelWidth = panelOpen
-      ? Math.min(
-          this.sidebarPanelWidthPreview ?? sidebar.panelWidth,
-          Math.max(0, width - railWidth),
-        )
-      : 0;
-    const pinnedPanelWidth = panelOpen && sidebar.panelMode === 'pinned' ? panelWidth : 0;
+    const { panelWidth, pageLeft, pageWidth } = resolveSidebarLayout(
+      width,
+      railWidth,
+      panelOpen ? (this.sidebarPanelWidthPreview ?? sidebar.panelWidth) : 0,
+      sidebar.panelMode,
+    );
     this.tabs.layout({
-      x: railWidth + pinnedPanelWidth,
+      x: pageLeft,
       y: contentHeight,
-      width: Math.max(0, width - railWidth - pinnedPanelWidth),
+      width: pageWidth,
       height: Math.max(0, height - contentHeight),
     });
     this.trustedView.setBounds({
@@ -1194,7 +1380,7 @@ export class BrowserWindowController {
       width: Math.max(0, width - railWidth),
       height: this.chromeCoversWindow ? height : contentHeight,
     });
-    const websiteLeft = railWidth + pinnedPanelWidth;
+    const websiteLeft = pageLeft;
     const passiveWidth = Math.min(
       this.passiveOverlayLayout.width,
       Math.max(0, width - websiteLeft - 24),
@@ -1247,6 +1433,15 @@ export class BrowserWindowController {
 
   private raiseTrustedView(): void {
     if (!this.window.isDestroyed()) {
+      const children = this.window.contentView.children;
+      const chromeIndex = children.indexOf(this.trustedView);
+      if (
+        chromeIndex > 0 &&
+        children[chromeIndex - 1] === this.passiveOverlayView &&
+        children.at(-2) === this.sidebarResizeView &&
+        children.at(-1) === this.sidebarView
+      )
+        return;
       // Re-adding an existing child is Electron's supported topmost-view operation.
       this.window.contentView.addChildView(this.passiveOverlayView);
       this.window.contentView.addChildView(this.trustedView);
@@ -1266,8 +1461,21 @@ export class BrowserWindowController {
     }
   }
 
+  private sendSidebarResizeState(): void {
+    if (!this.sidebarResizeView.webContents.isDestroyed() && this.sidebarResizeView.getVisible()) {
+      this.sidebarResizeView.webContents.send(IPC.browserStateChanged, this.getState());
+    }
+  }
+
   private experienceState(): BrowserWindowState['experience'] {
     const value = this.browserData.experience.read();
+    const [windowWidth = 0] = this.window.getContentSize();
+    const sidebarLayout = resolveSidebarLayout(
+      windowWidth,
+      value.sidebar.visible ? value.sidebar.width : 0,
+      value.sidebar.panelWidth,
+      value.sidebar.panelMode,
+    );
     return {
       activeWorkspaceId: value.activeWorkspaceId,
       workspaces: value.workspaces.map(({ workspaceId, name, accent, order }) => ({
@@ -1289,6 +1497,8 @@ export class BrowserWindowController {
         visible: value.sidebar.visible,
         width: value.sidebar.width,
         panelWidth: value.sidebar.panelWidth,
+        panelDisplayWidth: sidebarLayout.panelWidth,
+        panelMaxWidth: sidebarLayout.panelMaxWidth,
         panelMode: value.sidebar.panelMode,
         activeAppId: value.sidebar.activeAppId,
         tools: value.sidebar.tools.map(({ toolId, name, enabled, order }) => ({

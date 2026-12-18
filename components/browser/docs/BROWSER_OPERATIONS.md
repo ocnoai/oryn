@@ -168,6 +168,23 @@ requires confirmation. It assigns fresh IDs and preserves duplicates without cha
 entries. Active content is ignored and imported URLs must be HTTP(S); bookmark export escapes
 contents. Browser-owned explicit local-file bookmarks are separate from external import admission.
 
+## Saved passwords on macOS
+
+In an ordinary window, open **Settings → Saved passwords → Add login** to save an HTTPS
+site, username and password. Review the origin and account before saving, and use **Replace
+password** or **Delete login** to manage the stored account. Supported sign-in flows can
+offer to save the login after authentication, with an explicit confirmation prompt.
+
+On a matching HTTPS sign-in page, choose **Fill password** in the toolbar and select an
+account. Authenticate with macOS for that fill and submit the form yourself. Oryn checks the
+original page and form again after authentication. Switching tabs or navigating cancels the fill.
+Accounts stay on this device and are keyed to the Oryn profile.
+
+Saved passwords require a signed macOS arm64 build provisioned for Oryn’s Data Protection
+Keychain group and an unlocked Keychain. Source, ad-hoc and unprovisioned builds report the vault
+as unavailable. Private windows disable the vault. Browser import does not access saved passwords
+from other browsers.
+
 ## Import from other browsers
 
 Settings → Import browser data supports selected bookmarks/history from Chrome, Chromium, Brave,
@@ -234,6 +251,9 @@ stores recover empty, never by reusing damaged grants. Permission/credential dat
 workspace restoration. I/O permission failures are surfaced rather than mistaken for corrupt JSON.
 
 Restore includes tab URLs, order, pin/island/workspace organization and per-window active selection.
+Reopen the most recent tab closure with Command+Shift+T on macOS or Ctrl+Shift+T elsewhere.
+The tab context menu and the empty tab-bar context menu also offer Reopen Closed Tab.
+The History and Search Tabs views can restore an individual recent closure.
 Inactive tabs load lazily. It does not persist page forms, scroll/back-forward stacks, model prompts,
 conversations, sessions or capability URLs. There is no automatic memory discard of live tabs.
 Renderer crashes revoke document authority and show trusted Reload recovery; reload starts a new

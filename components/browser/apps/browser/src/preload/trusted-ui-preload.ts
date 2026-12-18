@@ -1,4 +1,5 @@
 import type { SiteContext, CertificateReviewContext } from '../shared/ipc';
+import type { SavedLoginSaveDecision, SavedLoginSaveOffer } from '../shared/saved-logins';
 import type { BrowserImportDataType } from '../main/data/browser-import-types';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
@@ -20,9 +21,11 @@ import type {
   BrowserAppearance,
   BrowserChromeLayout,
   BrowserPassiveOverlayLayout,
+  BrowserReloadMode,
   BrowserExperienceCommand,
   BrowserBookmarkCommand,
   TrustedModelOperation,
+  TrustedLocalAIRetryChooser,
   AppUpdateSnapshot,
 } from '../shared/ipc';
 
@@ -32,6 +35,7 @@ const channels = {
   browserFocusOmnibox: 'browser:focus-omnibox',
   browserOpenFind: 'browser:open-find',
   browserOpenTabSearch: 'browser:open-tab-search',
+  browserCloseTabSearch: 'browser:close-tab-search',
   browserOpenPanel: 'browser:open-panel',
   browserAuthentication: 'browser:authentication',
   browserAuthenticationRespond: 'browser:authentication-respond',
@@ -80,8 +84,16 @@ const channels = {
   browserPrint: 'browser:print',
   browserSetChromeLayout: 'browser:set-chrome-layout',
   browserDismissPanelAndClickPage: 'browser:dismiss-panel-and-click-page',
+  browserFocusSidebar: 'browser:focus-sidebar',
   browserSetPassiveOverlayLayout: 'browser:set-passive-overlay-layout',
   browserAppearanceUpdate: 'browser:appearance-update',
+  browserSavedLoginList: 'browser:saved-login-list',
+  browserSavedLoginSave: 'browser:saved-login-save',
+  browserSavedLoginRemove: 'browser:saved-login-remove',
+  browserSavedLoginFillOptions: 'browser:saved-login-fill-options',
+  browserSavedLoginFill: 'browser:saved-login-fill',
+  savedLoginSaveOfferChanged: 'browser:saved-login-save-offer-changed',
+  savedLoginRespondToSaveOffer: 'browser:saved-login-respond-to-save-offer',
   browserExperienceCommand: 'browser:experience-command',
   browserBookmarkCommand: 'browser:bookmark-command',
   appUpdateGet: 'app-update:get',
@@ -106,6 +118,9 @@ const channels = {
   localAIPermissionRespond: 'local-ai:permission-respond',
   localAIPermissionChooserOpen: 'local-ai:permission-chooser-open',
   localAIPermissionPromptCancelled: 'local-ai:permission-prompt-cancelled',
+  localAIOperationChooserOpen: 'local-ai:operation-chooser-open',
+  localAIOperationChooserChanged: 'local-ai:operation-chooser-changed',
+  localAIOperationChoice: 'local-ai:operation-choice',
   localAIJobActivityGet: 'local-ai:job-activity-get',
   localAIJobActivityChanged: 'local-ai:job-activity-changed',
   localAIJobCancelTrusted: 'local-ai:job-cancel-trusted',
@@ -178,12 +193,13 @@ const browser: TrustedBrowserAPI = Object.freeze({
     ipcRenderer.invoke(channels.browserActivateTab, tabId) as Promise<void>,
   closeTab: (tabId?: string) =>
     ipcRenderer.invoke(channels.browserCloseTab, tabId) as Promise<void>,
-  reopenClosedTab: () =>
-    ipcRenderer.invoke(channels.browserReopenClosedTab) as Promise<string | undefined>,
+  reopenClosedTab: (closureId?: string) =>
+    ipcRenderer.invoke(channels.browserReopenClosedTab, closureId) as Promise<string | undefined>,
   navigate: (value: string) => ipcRenderer.invoke(channels.browserNavigate, value) as Promise<void>,
   back: () => ipcRenderer.invoke(channels.browserBack) as Promise<void>,
   forward: () => ipcRenderer.invoke(channels.browserForward) as Promise<void>,
-  reload: () => ipcRenderer.invoke(channels.browserReload) as Promise<void>,
+  reload: (mode?: BrowserReloadMode) =>
+    ipcRenderer.invoke(channels.browserReload, mode) as Promise<void>,
   stop: () => ipcRenderer.invoke(channels.browserStop) as Promise<void>,
   openDevTools: () => ipcRenderer.invoke(channels.browserOpenDevTools) as Promise<void>,
   getBrowserData: (query?: string) =>
@@ -248,12 +264,28 @@ const browser: TrustedBrowserAPI = Object.freeze({
   printPage: () => ipcRenderer.invoke(channels.browserPrint) as Promise<void>,
   dismissPanelAndClickPage: (x: number, y: number, button: 'left' | 'middle' | 'right') =>
     ipcRenderer.invoke(channels.browserDismissPanelAndClickPage, x, y, button),
+  focusSidebar: () => ipcRenderer.invoke(channels.browserFocusSidebar),
   setChromeLayout: (layout: BrowserChromeLayout) =>
     ipcRenderer.invoke(channels.browserSetChromeLayout, layout) as Promise<void>,
   setPassiveOverlayLayout: (layout: BrowserPassiveOverlayLayout) =>
     ipcRenderer.invoke(channels.browserSetPassiveOverlayLayout, layout) as Promise<void>,
   updateAppearance: (value: Partial<BrowserAppearance>) =>
     ipcRenderer.invoke(channels.browserAppearanceUpdate, value) as Promise<void>,
+  listSavedLogins: () => ipcRenderer.invoke(channels.browserSavedLoginList),
+  saveSavedLogin: (input: Parameters<TrustedBrowserAPI['saveSavedLogin']>[0]) =>
+    ipcRenderer.invoke(channels.browserSavedLoginSave, input),
+  removeSavedLogin: (id: string) => ipcRenderer.invoke(channels.browserSavedLoginRemove, id),
+  getSavedLoginFillOptions: () => ipcRenderer.invoke(channels.browserSavedLoginFillOptions),
+  fillSavedLogin: (requestId: string, id: string) =>
+    ipcRenderer.invoke(channels.browserSavedLoginFill, requestId, id),
+  onSavedLoginSaveOfferChanged: (callback: (offer: SavedLoginSaveOffer | null) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, offer: SavedLoginSaveOffer | null) =>
+      callback(offer);
+    ipcRenderer.on(channels.savedLoginSaveOfferChanged, listener);
+    return () => ipcRenderer.removeListener(channels.savedLoginSaveOfferChanged, listener);
+  },
+  respondToSavedLoginSaveOffer: (id: string, decision: SavedLoginSaveDecision) =>
+    ipcRenderer.invoke(channels.savedLoginRespondToSaveOffer, id, decision) as Promise<void>,
   updateBrowserExperience: (command: BrowserExperienceCommand) =>
     ipcRenderer.invoke(channels.browserExperienceCommand, command) as Promise<void>,
   updateBookmarks: (command: BrowserBookmarkCommand) =>
@@ -339,15 +371,19 @@ const browser: TrustedBrowserAPI = Object.freeze({
     ipcRenderer.on(channels.browserOpenTabSearch, handler);
     return () => ipcRenderer.removeListener(channels.browserOpenTabSearch, handler);
   },
+  closeTabSearch: (restoreFocus: boolean) =>
+    ipcRenderer.invoke(channels.browserCloseTabSearch, restoreFocus),
   onOpenPanel(
     listener: (
       panel: 'bookmarks' | 'history' | 'downloads' | 'settings' | 'local-ai' | null,
+      fromSidebar?: boolean,
     ) => void,
   ) {
     const handler = (
       _event: Electron.IpcRendererEvent,
       panel: 'bookmarks' | 'history' | 'downloads' | 'settings' | 'local-ai' | null,
-    ) => listener(panel);
+      fromSidebar?: boolean,
+    ) => listener(panel, fromSidebar);
     ipcRenderer.on(channels.browserOpenPanel, handler);
     return () => ipcRenderer.removeListener(channels.browserOpenPanel, handler);
   },
@@ -369,6 +405,27 @@ const browser: TrustedBrowserAPI = Object.freeze({
   },
   getLocalAIJobActivity: () =>
     ipcRenderer.invoke(channels.localAIJobActivityGet) as Promise<LocalAIJobActivity>,
+  openLocalAIOperationChooser: (id: string) =>
+    ipcRenderer.invoke(channels.localAIOperationChooserOpen, id) as Promise<void>,
+  onLocalAIOperationChooser(listener: (chooser: TrustedLocalAIRetryChooser) => void) {
+    const handler = (_event: Electron.IpcRendererEvent, chooser: TrustedLocalAIRetryChooser) =>
+      listener(chooser);
+    ipcRenderer.on(channels.localAIOperationChooserChanged, handler);
+    return () => ipcRenderer.removeListener(channels.localAIOperationChooserChanged, handler);
+  },
+  chooseLocalAIOperationModel: (
+    id: string,
+    attempt: number,
+    modelKey: string,
+    rememberSiteChoice: boolean,
+  ) =>
+    ipcRenderer.invoke(
+      channels.localAIOperationChoice,
+      id,
+      attempt,
+      modelKey,
+      rememberSiteChoice,
+    ) as ReturnType<TrustedBrowserAPI['chooseLocalAIOperationModel']>,
   onLocalAIJobActivityChanged(listener: (activity: LocalAIJobActivity) => void) {
     const handler = (_event: Electron.IpcRendererEvent, activity: LocalAIJobActivity) =>
       listener(activity);

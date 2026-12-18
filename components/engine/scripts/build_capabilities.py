@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 
 from oryn_engine.compatibility_plane import compile_registry
+from oryn_engine.mlx_audio_tasks import TASK_CONTRACTS as MLX_AUDIO_CONTRACTS
 from oryn_engine.reviewed_implementations import build_binding
 from oryn_engine.runtime_packs.llama_cpp_worker import VISION_LIBRARY
 from oryn_engine.runtime_routing import canonical_digest
@@ -2018,7 +2019,7 @@ def main() -> None:
                 model_type,
                 audio_task,
                 "mlx-audio",
-                "speech-synthesis-v1" if audio_task == "text-to-speech" else "transcription-v1",
+                MLX_AUDIO_CONTRACTS[audio_task],
                 "mlx-audio",
             )
             audio_entry["formats"] = ["safetensors", "json"]

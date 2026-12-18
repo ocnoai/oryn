@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BrowserDataService } from './browser-data-service';
 import { BrowserSessionStore } from './session-store';
@@ -32,6 +33,23 @@ export class WindowRegistryStore {
   }
   remove(id: string) {
     this.store.update((data) => ({ ...data, ids: data.ids.filter((item) => item !== id) }));
+  }
+}
+
+/** Include persisted windows that are no longer in the live window registry. */
+export function clearOrdinaryRecentlyClosed(shared: BrowserDataService, since?: number): void {
+  const root = join(shared.paths.browserCoreRoot, 'windows');
+  let files: string[];
+  try {
+    files = readdirSync(root);
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    files = [];
+  }
+  shared.sessions.clearRecentlyClosed(since);
+  for (const file of files) {
+    if (/^window_[a-f0-9]{32}\.json$/u.test(file))
+      new BrowserSessionStore(join(root, file)).clearRecentlyClosed(since);
   }
 }
 

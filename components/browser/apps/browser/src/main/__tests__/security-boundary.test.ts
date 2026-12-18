@@ -60,6 +60,9 @@ describe('website attack surface', () => {
         'local-ai:model-request-cancel',
         'local-ai:model-session-release',
         'local-ai:model-request-progress',
+        'local-ai:operation-finish',
+        'local-ai:operation-release',
+        'local-ai:operation-retry',
         'local-ai:artifact-create-begin',
         'local-ai:artifact-create-chunk',
         'local-ai:artifact-create-finish',
@@ -88,6 +91,17 @@ describe('website attack surface', () => {
     expect(preload).not.toMatch(/app-update|AppUpdate|checkForAppUpdate/gu);
     expect(trustedPreload).toContain("appUpdateCheck: 'app-update:check'");
     expect(ipcHandlers).toContain('ensureTrustedUI(event)');
+  });
+
+  it('keeps operation retry choices and the browser candidate list in trusted chrome', () => {
+    expect(preload).not.toMatch(/operation-choice|operation-chooser/u);
+    expect(workspacePreload).not.toMatch(/operation-choice|operation-chooser|operation-retry/u);
+    expect(ipcHandlers).toMatch(
+      /handle\(\s*IPC\.localAIOperationChoice,[\s\S]*?\n\s*ensureTrustedUI\(event\);/u,
+    );
+    expect(ipcHandlers).toMatch(
+      /handle\(\s*IPC\.localAIOperationFinish,[\s\S]*?\n\s*operations\.finish\(callerContexts\.deriveManaged\(event\)/u,
+    );
   });
 
   it('uses a separate narrow preload for the internal model workspace', () => {

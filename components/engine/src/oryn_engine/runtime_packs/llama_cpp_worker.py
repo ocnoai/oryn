@@ -21,11 +21,11 @@ from oryn_engine.runtime_packs.gguf import (
 
 MAX_REQUEST_BYTES = 1024 * 1024
 MAX_OUTPUT_BYTES = 4 * 1024 * 1024
-PACK_VERSION = "0.6.0"
-EXPECTED_BUILD = "12774"
-EXPECTED_REVISION = "171527522610996f5f0acf12334e185156ca8f44"
+PACK_VERSION = "0.7.0"
+EXPECTED_BUILD = "13368"
+EXPECTED_REVISION = "7b923e60af99239b876f33c192b736623ab573cf"
 # Upstream names libraries by release version since b11xxx; the build number is above.
-LIBRARY_VERSION = "1.1.0"
+LIBRARY_VERSION = "1.2.0"
 VISION_LIBRARY = f"libmtmd.{LIBRARY_VERSION}.dylib"
 
 

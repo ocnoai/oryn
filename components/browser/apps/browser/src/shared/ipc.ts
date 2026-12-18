@@ -1,4 +1,11 @@
 import type { ConnectionSecuritySnapshot } from '../main/connection-security';
+import type {
+  SavedLoginFillOptions,
+  SavedLoginList,
+  SavedLoginSaveDecision,
+  SavedLoginSaveOffer,
+  SaveSavedLogin,
+} from './saved-logins';
 import type { CaptureAccessSnapshot } from '../main/data/capture-access-registry';
 import type { SitePermissionRecord } from '../main/data/site-permission-store';
 import type {
@@ -30,6 +37,7 @@ export const IPC = {
   browserFocusOmnibox: 'browser:focus-omnibox',
   browserOpenFind: 'browser:open-find',
   browserOpenTabSearch: 'browser:open-tab-search',
+  browserCloseTabSearch: 'browser:close-tab-search',
   browserOpenPanel: 'browser:open-panel',
   browserAuthentication: 'browser:authentication',
   browserAuthenticationRespond: 'browser:authentication-respond',
@@ -78,8 +86,16 @@ export const IPC = {
   browserPrint: 'browser:print',
   browserSetChromeLayout: 'browser:set-chrome-layout',
   browserDismissPanelAndClickPage: 'browser:dismiss-panel-and-click-page',
+  browserFocusSidebar: 'browser:focus-sidebar',
   browserSetPassiveOverlayLayout: 'browser:set-passive-overlay-layout',
   browserAppearanceUpdate: 'browser:appearance-update',
+  browserSavedLoginList: 'browser:saved-login-list',
+  browserSavedLoginSave: 'browser:saved-login-save',
+  browserSavedLoginRemove: 'browser:saved-login-remove',
+  browserSavedLoginFillOptions: 'browser:saved-login-fill-options',
+  browserSavedLoginFill: 'browser:saved-login-fill',
+  savedLoginSaveOfferChanged: 'browser:saved-login-save-offer-changed',
+  savedLoginRespondToSaveOffer: 'browser:saved-login-respond-to-save-offer',
   browserExperienceCommand: 'browser:experience-command',
   browserBookmarkCommand: 'browser:bookmark-command',
   appUpdateGet: 'app-update:get',
@@ -117,6 +133,12 @@ export const IPC = {
   localAIPermissionRespond: 'local-ai:permission-respond',
   localAIPermissionChooserOpen: 'local-ai:permission-chooser-open',
   localAIPermissionPromptCancelled: 'local-ai:permission-prompt-cancelled',
+  localAIOperationFinish: 'local-ai:operation-finish',
+  localAIOperationRelease: 'local-ai:operation-release',
+  localAIOperationRetry: 'local-ai:operation-retry',
+  localAIOperationChooserOpen: 'local-ai:operation-chooser-open',
+  localAIOperationChooserChanged: 'local-ai:operation-chooser-changed',
+  localAIOperationChoice: 'local-ai:operation-choice',
   localAIModelRequest: 'local-ai:model-request',
   localAIModelRequestCancel: 'local-ai:model-request-cancel',
   localAIModelRequestProgress: 'local-ai:model-request-progress',
@@ -179,6 +201,7 @@ export interface RuntimeCapabilities {
   taskContracts?: Array<{ id: string; revision: number }>;
   features: {
     modelSelection?: boolean;
+    operationRetry?: boolean;
     taskProfiles?: boolean;
     modelRequests: boolean;
     modelSubstitution: boolean;
@@ -200,7 +223,14 @@ export interface RuntimeCapabilities {
 export interface InjectedLocalAI {
   readonly sdkVersion: string;
   getCapabilities(): Promise<RuntimeCapabilities>;
-  requestModel(operationId: string, request: unknown): Promise<WebsiteBridgeResult<unknown>>;
+  requestModel(
+    operationId: string,
+    request: unknown,
+    operation?: LocalAIRetryAttempt,
+  ): Promise<WebsiteBridgeResult<unknown>>;
+  finishOperation(operation: LocalAIRetryAttempt, status: LocalAIOperationStatus): Promise<void>;
+  releaseOperation(id: string): Promise<void>;
+  onOperationRetry(listener: (operation: LocalAIRetryAttempt) => void): () => void;
   cancelModelRequest(operationId: string): Promise<void>;
   releaseModelSession(sessionId: string): Promise<WebsiteBridgeResult<void>>;
   onModelRequestProgress(operationId: string, listener: (progress: unknown) => void): () => void;
@@ -384,15 +414,27 @@ export interface BrowserSidebarToolState {
   order: number;
 }
 
+export interface RecentlyClosedTab {
+  closureId: string;
+  url: string;
+  title?: string;
+  closedAt?: string;
+  workspaceId?: string;
+  islandId?: string;
+  pinned?: boolean;
+}
+
 export interface BrowserExperienceState {
   activeWorkspaceId: string;
   workspaces: BrowserWorkspaceState[];
   islands: BrowserTabIslandState[];
-  recentlyClosed: Array<{ url: string; title?: string; closedAt?: string; workspaceId?: string }>;
+  recentlyClosed: RecentlyClosedTab[];
   sidebar: {
     visible: boolean;
     width: number;
     panelWidth: number;
+    panelDisplayWidth?: number;
+    panelMaxWidth?: number;
     panelMode: 'overlay' | 'pinned';
     activeAppId: string | null;
     tools: BrowserSidebarToolState[];
@@ -408,9 +450,15 @@ export type BrowserExperienceCommand =
   | { type: 'workspace-delete'; workspaceId: string; tabs: 'move-to-default' | 'close' }
   | { type: 'workspace-switch'; workspaceId: string }
   | { type: 'tab-move-workspace'; tabId: string; workspaceId: string }
-  | { type: 'tab-new-window'; tabId: string }
+  | { type: 'tab-new-window'; tabId: string; dropPoint?: { x: number; y: number } }
   | { type: 'tab-mute'; tabId: string; muted: boolean }
-  | { type: 'tab-reorder'; tabId: string; beforeTabId?: string }
+  | {
+      type: 'tab-reorder';
+      tabId: string;
+      beforeTabId?: string;
+      afterTabId?: string;
+      islandId?: string;
+    }
   | { type: 'tab-pin'; tabId: string; pinned: boolean }
   | { type: 'tab-duplicate'; tabId: string }
   | { type: 'tab-close-others'; tabId: string }
@@ -449,6 +497,7 @@ export type BrowserBookmarkCommand =
   | { type: 'save-all-tabs'; title?: string };
 
 export interface BrowserWindowState {
+  visualAccessibility?: { increaseContrast: boolean; reduceTransparency: boolean };
   privateMode?: boolean;
   captureAccess?: CaptureAccessSnapshot[];
   activeTabId: string;
@@ -679,6 +728,8 @@ export interface BrowserPassiveOverlayLayout {
   height: number;
 }
 
+export type BrowserReloadMode = 'normal' | 'hard' | 'empty-cache';
+
 export interface TrustedBrowserAPI {
   getState(): Promise<BrowserWindowState>;
   onAuthenticationRequest(callback: (request: { id: string; target: string }) => void): () => void;
@@ -699,11 +750,11 @@ export interface TrustedBrowserAPI {
   newTab(url?: string): Promise<string>;
   activateTab(tabId: string): Promise<void>;
   closeTab(tabId?: string): Promise<void>;
-  reopenClosedTab(): Promise<string | undefined>;
+  reopenClosedTab(closureId?: string): Promise<string | undefined>;
   navigate(value: string): Promise<void>;
   back(): Promise<void>;
   forward(): Promise<void>;
-  reload(): Promise<void>;
+  reload(mode?: BrowserReloadMode): Promise<void>;
   stop(): Promise<void>;
   openDevTools(): Promise<void>;
   getBrowserData(query?: string): Promise<BrowserCoreDataSnapshot>;
@@ -745,8 +796,16 @@ export interface TrustedBrowserAPI {
     y: number,
     button: 'left' | 'middle' | 'right',
   ): Promise<void>;
+  focusSidebar(): Promise<void>;
   setPassiveOverlayLayout(layout: BrowserPassiveOverlayLayout): Promise<void>;
   updateAppearance(value: Partial<BrowserAppearance>): Promise<void>;
+  listSavedLogins(): Promise<SavedLoginList>;
+  saveSavedLogin(input: SaveSavedLogin): Promise<void>;
+  removeSavedLogin(id: string): Promise<void>;
+  getSavedLoginFillOptions(): Promise<SavedLoginFillOptions | null>;
+  fillSavedLogin(requestId: string, id: string): Promise<void>;
+  onSavedLoginSaveOfferChanged(listener: (offer: SavedLoginSaveOffer | null) => void): () => void;
+  respondToSavedLoginSaveOffer(id: string, decision: SavedLoginSaveDecision): Promise<void>;
   updateBrowserExperience(command: BrowserExperienceCommand): Promise<void>;
   updateBookmarks(command: BrowserBookmarkCommand): Promise<void>;
   getAppUpdate(): Promise<AppUpdateSnapshot>;
@@ -779,9 +838,11 @@ export interface TrustedBrowserAPI {
   onFocusOmnibox(listener: () => void): () => void;
   onOpenFind(listener: () => void): () => void;
   onOpenTabSearch(listener: () => void): () => void;
+  closeTabSearch(restoreFocus: boolean): Promise<void>;
   onOpenPanel(
     listener: (
       panel: 'bookmarks' | 'history' | 'downloads' | 'settings' | 'local-ai' | null,
+      fromSidebar?: boolean,
     ) => void,
   ): () => void;
   onLocalAIPermissionPrompt(listener: (prompt: LocalAIPermissionPrompt) => void): () => void;
@@ -789,6 +850,14 @@ export interface TrustedBrowserAPI {
   respondToLocalAIPermission(response: LocalAIPermissionPromptResponse): Promise<boolean>;
   openLocalAIModelChooser(promptId: string): Promise<boolean>;
   getLocalAIJobActivity(): Promise<LocalAIJobActivity>;
+  openLocalAIOperationChooser(id: string): Promise<void>;
+  onLocalAIOperationChooser(listener: (chooser: TrustedLocalAIRetryChooser) => void): () => void;
+  chooseLocalAIOperationModel(
+    id: string,
+    attempt: number,
+    modelKey: string,
+    rememberSiteChoice: boolean,
+  ): Promise<'retrying' | 'next-run' | undefined>;
   onLocalAIJobActivityChanged(listener: (activity: LocalAIJobActivity) => void): () => void;
   onModelOperationChanged(listener: (operation: TrustedModelOperation) => void): () => void;
   cancelModelOperation(operationId: string): Promise<void>;
@@ -1049,6 +1118,34 @@ export interface LocalAIJobActivity {
   running: number;
   queued: number;
   jobs: TrustedLocalAIJob[];
+  operations?: TrustedLocalAIOperation[];
+}
+
+export interface LocalAIRetryAttempt {
+  id: string;
+  attempt: number;
+}
+export type LocalAIOperationStatus = 'completed' | 'failed' | 'cancelled';
+
+export interface TrustedLocalAIOperation {
+  id: string;
+  origin: string;
+  role: string;
+  model: string;
+  status: LocalAIOperationStatus | 'running';
+  available: boolean;
+  switching: boolean;
+  jobIds: string[];
+}
+
+export interface TrustedLocalAIRetryChooser {
+  id: string;
+  attempt: number;
+  origin: string;
+  role: string;
+  running: boolean;
+  available: boolean;
+  candidates: LocalAIPermissionPrompt['candidates'];
 }
 
 export interface TrustedLocalAIJob {
@@ -1143,6 +1240,7 @@ export interface AIActivitySnapshot {
 }
 
 export interface LocalAIPermissionPrompt {
+  lockedModel?: boolean;
   resolvedModel: {
     provider: 'huggingface';
     repository: string;

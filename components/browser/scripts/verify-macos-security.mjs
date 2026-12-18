@@ -1,5 +1,6 @@
 /* global console, process */
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getCurrentFuseWire } from './macos-packaging-dependencies.mjs';
@@ -15,6 +16,11 @@ import {
   scanBundle,
   securityVariant,
 } from './macos-security-policy.mjs';
+import {
+  readSavedPasswordsProfile,
+  savedPasswordsModule,
+  savedPasswordsProfilePath,
+} from './saved-passwords-provisioning.mjs';
 
 function capture(command, arguments_, options = {}) {
   const result = spawnSync(command, arguments_, {
@@ -61,16 +67,30 @@ export async function verifyMacOSSecurity(app, { variant = 'release', expectedTe
   if (!info.ElectronAsarIntegrity?.['Resources/app.asar']?.hash)
     throw new Error('Embedded ASAR integrity is missing.');
   capture('/usr/bin/codesign', ['--verify', '--deep', '--strict', root]);
-  assertEntitlements('', entitlements(root));
+  const profilePath = savedPasswordsProfilePath(root);
+  const savedPasswordsTeam = existsSync(profilePath)
+    ? readSavedPasswordsProfile(profilePath, expectedTeamId)
+    : undefined;
+  if (savedPasswordsTeam && variant !== 'release') {
+    throw new Error('Only the macOS release variant can use Saved Passwords provisioning.');
+  }
+  if (savedPasswordsTeam && !nativeFiles.includes(join(root, savedPasswordsModule))) {
+    throw new Error('The provisioned release is missing the native Saved Passwords module.');
+  }
+  const signingTeam = expectedTeamId ?? savedPasswordsTeam;
+  assertEntitlements('', entitlements(root), { savedPasswordsTeam });
   for (const path of nativeFiles) {
     const relativePath = relativeBundlePath(root, path);
     const result = capture('/usr/bin/codesign', ['-d', '--verbose=4', path]);
     const details = `${result.stdout}${result.stderr}`;
     if (!/flags=.*\bruntime\b/u.test(details))
       throw new Error(`Hardened runtime is missing: ${relativePath}.`);
-    if (expectedTeamId && !details.includes(`TeamIdentifier=${expectedTeamId}\n`))
+    if (signingTeam && !details.includes(`TeamIdentifier=${signingTeam}\n`))
       throw new Error(`Unexpected signing team: ${relativePath}.`);
-    assertEntitlements(relativePath, entitlements(path), { executable: isExecutableMachO(path) });
+    assertEntitlements(relativePath, entitlements(path), {
+      executable: isExecutableMachO(path),
+      savedPasswordsTeam,
+    });
   }
   return {
     passed: true,
@@ -79,6 +99,7 @@ export async function verifyMacOSSecurity(app, { variant = 'release', expectedTe
     nativeFiles: nativeFiles.length,
     fuseCount: 9,
     helperDeviceAllowlist: [...captureHelperExecutables],
+    savedPasswordsProvisioned: !!savedPasswordsTeam,
     distributionQualified: false,
     minimumOS,
   };

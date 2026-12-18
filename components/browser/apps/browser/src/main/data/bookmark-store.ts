@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { normalizeBookmarkURL } from '../../shared/browser-urls';
 import { JsonFileStore, isRecord } from './json-file-store';
 
 interface BookmarkBase {
@@ -64,16 +65,7 @@ export class BookmarkStore {
 
   createBookmark(title: string, url: string, parentId: string | null = null): Bookmark {
     validateParent(this.store.read(), parentId);
-    const bookmark: Bookmark = {
-      kind: 'bookmark',
-      bookmarkId: createBookmarkId(),
-      parentId,
-      title: title.trim() || new URL(url).hostname,
-      url: safeBookmarkURL(url),
-      createdAt: new Date().toISOString(),
-      order: this.nextOrder(parentId),
-      favorite: parentId === null,
-    };
+    const bookmark = bookmarkNode(title, safeBookmarkURL(url), parentId, this.nextOrder(parentId));
     const data = this.store.read();
     const updated = [...data.nodes, bookmark];
     validateGraph(updated);
@@ -83,20 +75,31 @@ export class BookmarkStore {
 
   createFolder(title: string, parentId: string | null = null): BookmarkFolder {
     validateParent(this.store.read(), parentId);
-    const folder: BookmarkFolder = {
-      kind: 'folder',
-      bookmarkId: createBookmarkId(),
-      parentId,
-      title: title.trim() || 'New folder',
-      createdAt: new Date().toISOString(),
-      order: this.nextOrder(parentId),
-      favorite: false,
-    };
+    const folder = folderNode(title, parentId, this.nextOrder(parentId));
     const data = this.store.read();
     const updated = [...data.nodes, folder];
     validateGraph(updated);
     this.store.write({ ...data, nodes: updated });
     return folder;
+  }
+
+  bookmarkTabs(tabs: readonly Pick<Bookmark, 'title' | 'url'>[], title = 'Saved tabs'): void {
+    const entries: Array<Pick<Bookmark, 'title' | 'url'>> = [];
+    for (const tab of tabs) {
+      const url = normalizeBookmarkURL(tab.url);
+      if (!url) continue;
+      entries.push({ title: (tab.title.trim() || url).slice(0, 512), url });
+    }
+    if (entries.length === 0) return;
+
+    const data = this.store.read();
+    const folder = folderNode(title, null, this.nextOrder(null, data));
+    const children = entries.map((entry, order) =>
+      bookmarkNode(entry.title, entry.url, folder.bookmarkId, order),
+    );
+    const updated = [...data.nodes, folder, ...children];
+    validateGraph(updated);
+    this.store.write({ ...data, nodes: updated });
   }
 
   edit(bookmarkId: string, title: string, url?: string): void {
@@ -124,15 +127,7 @@ export class BookmarkStore {
       throw new Error('BOOKMARK_FOLDER_PARENT_MISMATCH');
     }
     const data = this.store.read();
-    const folder: BookmarkFolder = {
-      kind: 'folder',
-      bookmarkId: createBookmarkId(),
-      parentId: sharedParent,
-      title: title.trim() || 'New folder',
-      createdAt: new Date().toISOString(),
-      order: this.nextOrder(sharedParent),
-      favorite: false,
-    };
+    const folder = folderNode(title, sharedParent, this.nextOrder(sharedParent, data));
     const ids = new Set(bookmarkIds);
     const updated = [
       ...normalizeNodes(data.nodes).map((node) =>
@@ -301,9 +296,8 @@ export class BookmarkStore {
     return removed;
   }
 
-  private nextOrder(parentId: string | null): number {
-    return normalizeNodes(this.store.read().nodes).filter((node) => node.parentId === parentId)
-      .length;
+  private nextOrder(parentId: string | null, data = this.store.read()): number {
+    return data.nodes.filter((node) => node.parentId === parentId).length;
   }
 }
 
@@ -330,6 +324,36 @@ function normalizeNodes(nodes: BookmarkNode[]): BookmarkNode[] {
 
 function createBookmarkId(): string {
   return `bookmark_${randomUUID().replaceAll('-', '')}`;
+}
+
+function bookmarkNode(
+  title: string,
+  url: string,
+  parentId: string | null,
+  order: number,
+): Bookmark {
+  return {
+    kind: 'bookmark',
+    bookmarkId: createBookmarkId(),
+    parentId,
+    title: title.trim() || new URL(url).hostname,
+    url,
+    createdAt: new Date().toISOString(),
+    order,
+    favorite: parentId === null,
+  };
+}
+
+function folderNode(title: string, parentId: string | null, order: number): BookmarkFolder {
+  return {
+    kind: 'folder',
+    bookmarkId: createBookmarkId(),
+    parentId,
+    title: title.trim() || 'New folder',
+    createdAt: new Date().toISOString(),
+    order,
+    favorite: false,
+  };
 }
 
 function validateParent(data: BookmarkData, parentId: string | null): void {
@@ -408,12 +432,7 @@ function isBookmarkData(value: unknown): value is BookmarkData {
 }
 
 function safeBookmarkURL(value: string): string {
-  if (value.length > 8192) throw new Error('BOOKMARK_URL_UNSAFE');
-  const url = new URL(value);
-  if (
-    !['http:', 'https:', 'file:'].includes(url.protocol) ||
-    (url.protocol === 'file:' && url.hostname && url.hostname !== 'localhost')
-  )
-    throw new Error('BOOKMARK_URL_UNSAFE');
-  return url.toString();
+  const url = normalizeBookmarkURL(value);
+  if (!url) throw new Error('BOOKMARK_URL_UNSAFE');
+  return url;
 }

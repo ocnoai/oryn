@@ -242,6 +242,16 @@ const mlxAudioSitePackages = join(
 );
 const mlxAudioSpec = specification.runtimePacks['oryn.mlx-audio'];
 const mlxAudioArtifact = manifest.artifacts.runtimePacks['oryn.mlx-audio'];
+// The speech-only MLX-Audio pack did not include the music language detector.
+const mlxAudioMusic = typeof mlxAudioSpec.py3langid === 'string';
+const expectedMlxAudioVersions = {
+  'mlx-audio': mlxAudioSpec.mlxAudio,
+  'mlx-lm': mlxAudioSpec.mlxLm,
+  ...(mlxAudioMusic ? { filelock: mlxAudioSpec.filelock } : {}),
+  pillow: mlxAudioSpec.pillow,
+  ...(mlxAudioMusic ? { py3langid: mlxAudioSpec.py3langid } : {}),
+  mlx: specification.runtimeFoundations['oryn.runtime.mlx'].mlx,
+};
 const mlxAudioMarkerPath = join(mlxAudioSitePackages, 'oryn-runtime-pack.json');
 const mlxAudioMarker = JSON.parse(readFileSync(mlxAudioMarkerPath, 'utf8'));
 if (
@@ -270,7 +280,8 @@ const mlxAudioProbe = spawnSync(
       `verify_audio_build(Path(${JSON.stringify(join(mlxAudioSitePackages, 'mlx_audio'))}))`,
       'from mlx_audio.tts.utils import load_model as load_tts',
       'from mlx_audio.stt.utils import load_model as load_stt',
-      "names=['mlx-audio','mlx-lm','pillow','mlx']",
+      ...(mlxAudioMusic ? ['from mlx_audio.music.models import ace_music'] : []),
+      `names=${JSON.stringify(Object.keys(expectedMlxAudioVersions))}`,
       'print(json.dumps({name:version(name) for name in names}))',
       "runpy.run_module('oryn_engine.runtime_packs.mlx_audio_worker',run_name='__main__')",
     ].join(';'),
@@ -293,12 +304,6 @@ const mlxAudioResults = mlxAudioProbe.stdout
   .split('\n')
   .filter(Boolean)
   .map((line) => JSON.parse(line));
-const expectedMlxAudioVersions = {
-  'mlx-audio': mlxAudioSpec.mlxAudio,
-  'mlx-lm': mlxAudioSpec.mlxLm,
-  pillow: mlxAudioSpec.pillow,
-  mlx: specification.runtimeFoundations['oryn.runtime.mlx'].mlx,
-};
 if (
   mlxAudioProbe.status !== 0 ||
   mlxAudioResults.length !== 2 ||
@@ -306,7 +311,10 @@ if (
   JSON.stringify(mlxAudioResults[0]) !== JSON.stringify(mlxAudioArtifact?.versions) ||
   mlxAudioResults[1]?.ok !== true ||
   mlxAudioResults[1]?.result?.backend !== 'mlx' ||
-  mlxAudioResults[1]?.result?.available !== true
+  mlxAudioResults[1]?.result?.available !== true ||
+  (mlxAudioMusic &&
+    (!Array.isArray(mlxAudioResults[1]?.result?.taskContracts) ||
+      !mlxAudioResults[1].result.taskContracts.includes('text-to-music-v1')))
 ) {
   process.stderr.write(mlxAudioProbe.stderr ?? '');
   throw new Error('The packaged MLX-Audio adapter is invalid.');
@@ -408,6 +416,14 @@ if (aceStepProbe.status !== 0) {
   throw new Error('The packaged ACE-Step runtime pack failed its isolated ABI probe.');
 }
 const mfluxSitePackages = join(canonicalRoot, 'runtime-packs', 'oryn.mflux-mlx', 'site-packages');
+const mfluxSpec = specification.runtimePacks['oryn.mflux-mlx'];
+const mfluxArtifact = manifest.artifacts.runtimePacks['oryn.mflux-mlx'];
+const privateMfluxVersions = mfluxSpec.huggingfaceHub
+  ? {
+      'huggingface-hub': mfluxSpec.huggingfaceHub,
+      transformers: mfluxSpec.transformers,
+    }
+  : {};
 const mfluxProbe = spawnSync(
   python,
   [
@@ -420,7 +436,12 @@ const mfluxProbe = spawnSync(
       `site.addsitedir(${JSON.stringify(mlxFoundationSitePackages)})`,
       `site.addsitedir(${JSON.stringify(mfluxSitePackages)})`,
       'from importlib.metadata import version',
-      `assert version('pillow') == ${JSON.stringify(specification.runtimePacks['oryn.mflux-mlx'].pillow)}`,
+      `assert version('pillow') == ${JSON.stringify(mfluxSpec.pillow)}`,
+      ...Object.entries(privateMfluxVersions).map(
+        ([name, expected]) =>
+          `assert version(${JSON.stringify(name)}) == ${JSON.stringify(expected)}`,
+      ),
+      ...(mfluxSpec.huggingfaceHub ? ['from transformers import AutoTokenizer'] : []),
       "runpy.run_module('oryn_mflux_provider.worker',run_name='__main__')",
     ].join(';'),
   ],
@@ -436,7 +457,7 @@ const mfluxProbe = spawnSync(
     input: `${JSON.stringify({
       abi: '1',
       packId: 'oryn.mflux-mlx',
-      version: specification.runtimePacks['oryn.mflux-mlx'].version,
+      version: mfluxSpec.version,
       command: 'probe',
       payload: {},
     })}\n`,
@@ -452,7 +473,10 @@ if (
   mfluxResult.ok !== true ||
   mfluxResult.result?.foundation !== 'oryn.runtime.mlx' ||
   mfluxResult.result?.adapter !== 'oryn.adapter.mflux-image' ||
-  mfluxResult.result?.networkPolicy !== 'deny'
+  mfluxResult.result?.networkPolicy !== 'deny' ||
+  Object.entries(privateMfluxVersions).some(
+    ([name, expected]) => mfluxArtifact.versions?.[name] !== expected,
+  )
 ) {
   throw new Error('The packaged MFlux adapter returned an invalid ABI response.');
 }

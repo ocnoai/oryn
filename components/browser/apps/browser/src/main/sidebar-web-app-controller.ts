@@ -60,6 +60,8 @@ export class SidebarWebAppController extends EventEmitter {
         void created.webContents.loadURL('about:blank').catch(() => undefined);
       if (ready) void ready.then(load);
       else load();
+    } else {
+      this.window.contentView.addChildView(view);
     }
     view.webContents.setAudioMuted(config.muted);
     view.setVisible(true);
@@ -102,7 +104,6 @@ export class SidebarWebAppController extends EventEmitter {
     if (!this.activeAppId) return;
     const view = this.views.get(this.activeAppId);
     view?.setBounds(bounds);
-    if (view) this.window.contentView.addChildView(view);
   }
 
   raise(): void {

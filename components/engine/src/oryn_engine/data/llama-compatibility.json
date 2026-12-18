@@ -6,7 +6,7 @@
       "manifestId": "oryn.compat.tiny-gemma3-gguf-q8-0",
       "runtime": {
         "packId": "oryn.llama-cpp",
-        "packVersion": "0.6.0",
+        "packVersion": "0.7.0",
         "runnerId": "llama.cpp.chat"
       },
       "model": {
@@ -64,8 +64,8 @@
     "integrity": {
       "algorithm": "rsa-sha256",
       "keyId": "oryn-sprint47-development-2026",
-      "digest": "ee1cedb5e183e023213bb5b675078215d3eeae1c98faf4e7bf25c4a20f74d39d",
-      "signature": "K/vMXPilGv1fHLnPq8wa0jpN43SGkQeEx2ZsAIiDrf4yeKwBtTIBxcyzD01R8ZiqGmmsZSXOOZhiOp1NeXHUzEc2h/0vpTPDFs8HnKjEorZAY4k/ZN6Z6A6iUuPodjclkSmJqQjNey5VS6+xWbwAcK88soeSmg5LlqDGuuc06uHI3o5LzJV2cvNPexfwwS12m5cm9oiPxcYuJe3XeeSh7vvjIkyEcR3g1yU0nnkz5LtjC6aVnBluKHKxXr0oJ0PtG960LdF0BCUL4FA6S5ZdC/h2OPi8XRqcSVA+VKU6vsbRwMPta0EfJyb7evMPDlMrL3BOT0qz4qaP1j5RUzeFNCRadP8pZQNbNIT/O4emQ5lsUYMc8FdihDZrls5Ml3dqed8NVF0vWoUhWqRc5+HQ6gasb3T+ZOVHgLowQolvLWqJ+ctWyPlkMB0c1L/wRfTMHWAujMNflZj91FNRDBPB3V5vwJxn/GVhdfMkEqdiTV0B3gx7F2UeBZp2tcRrr/tG"
+      "digest": "c9658394251d7e616127a25090e86ad061713f9bc2700d5aa22c74960244b515",
+      "signature": "oq154dYIg7Mir5M64y+telVnOC0NtTPmDNevpPHBDblEK7cWC81DfH650LObOWA+XkUlHOWbTBk0okrKy8GfVO4CBJHanLVykyCUb7J9GReB81/YCSqFsk6lQMj07YtRdcuezAS8w0PSRh+nug5fxRTUCvw5g96C+Wn4QGIqKU5m0uz5ZrJgoFCPzoHyCq70+KrSwelOuwSjc1ZHjdbn3+ZNKubRLLRviduz1ZFN7osp9ynLRAImdp1+YT1wNSIFbi8No0cuJhs6Vpq2YYofft5Eonn9+4gbI0t3yof/fiPG3XzOgjEbNn74XObD6Ls5tLM1/zzd/Trh7PhTLzoncaPMxTyRX87F4IUZeAgaguUiJ6Cu4MV6ngo6dRN7IKK3ShR40Qpt3osisSH27ZiumhqnFE17g6GxlBjhIhofNxKnlKlZ3Dsrd38ptml5c5mAm7nC20sNJ1GT5tqzyyQaXp3r0a814O7R+0mMOPJQGN909yHeeM0sCZ3OFRFbu+42"
     }
   },
   {
@@ -75,7 +75,7 @@
       "manifestId": "oryn.compat.qwen2.5-0.5b-instruct-gguf-q4-k-m",
       "runtime": {
         "packId": "oryn.llama-cpp",
-        "packVersion": "0.6.0",
+        "packVersion": "0.7.0",
         "runnerId": "llama.cpp.chat"
       },
       "model": {
@@ -132,8 +132,8 @@
     "integrity": {
       "algorithm": "rsa-sha256",
       "keyId": "oryn-sprint47-development-2026",
-      "digest": "dfb681de8696e61ecf0dee718d98c2e030599c58b0905f295a736fcc1d865d11",
-      "signature": "w8k4Z58D+dBGO86wo5zINFyW3/JEE2Rt50sWhYR/UZIYwf0yEZB42NNmxePkaQnW2rlZ0dq59C6oE/ajItvyP3gPK6kiokbUaUlub8MTj5KPuU58NKuARteI/1wDdLXEZYPxzCvtuMzNcaym2428vvBexk/vj0Zmo+OG5qMADHJwiKMsfocxBN8j6IzKhCGXHTAXynTYVdwBvuDu5zlG9fvDvUVCr4JuEW15v9wb16hVmHEhiR8rYUUaxRbh36j40q+4wGPtob6OaPbpdJ33EUHa7aZCOsyjzkykFDSM9l82SW0wOPtlJXjdLnNQBx9QE0FhCXpBpwJIhfs30s47s/h/aIymefZlxgj8A8CrGDLHsE46HU6JPvgBRjYAFUsdkLeVFIFngFMniFROWPikTViaMsVu6jMj667lZd//jXi80WogE4ePq4iS67uXdcGYW8MLnaDiwPciY2mNzzjAWhPG0aLg7/Ph0qxRVFlVQFvmvTyKcKJhivaSyO5IQ48H"
+      "digest": "d6310d8dd668d39cbb6575a6325d3f6160caa9dd6bdcc4f481feb997ddbb0948",
+      "signature": "WeYLbnL3cn8U+Ym7T/hHaz0R/RCIexzjPxk03PMh+//h6J6Adi18ufhSyKbpSVq/RtvDxwnDOGS2+cs/G8TrUrV/h00i/Rks8Bg/iEYSS6k66ZBwsEAkfCS9efs1s7xQK4hXfzyw6fjnAoLpL/tWoZPD5BJ8VQiIm+rMQTGufdnBbeOVO25+IP7FsucwMjVhGNX8XeXuZxxbfisH8lGx3Jzfwkf7tUCMRh7VzUwRgo5q2IUebJgCIPqbY0umoKiR/EiOt6GHbm3CxSnjylaeK1wvXDjZx5OKpkcScUmoVWYn0VeaL/quTNChz3g17LLDkl5bAP8BZrg3w+llx3CTDH5b466nMM0ApvgwN0pvXblSMnzQBMF7NiyGhNuV6tMZmGuZC/nZ0yQKC8xOvQYaxI61pTUcw47ODfTPnrsr/oXoynZ7W5MgFc/49c49nsJ+aCpjgjL7vofrsXTnWDS68CoY53zWFW66k6Izt2Wp5cv+hCUIL9Pqo5eZloBnc0z/"
     }
   }
 ]

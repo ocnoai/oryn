@@ -13,10 +13,12 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  realpathSync,
   statfsSync,
   writeFileSync,
   writeSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -43,7 +45,7 @@ import {
   ArtifactCapabilityService,
 } from './artifact-manager/artifact-capability-service';
 import { ArtifactProtocolHandler } from './artifact-manager/artifact-protocol-handler';
-import { BrowserWindowController } from './browser-window';
+import { BrowserWindowController, type BrowserWindowControllerOptions } from './browser-window';
 import { BrowserDataService } from './data/browser-data-service';
 import { HuggingFaceCredentialStore } from './data/hugging-face-credential-store';
 import { EngineSupervisor } from './engine-supervisor';
@@ -73,6 +75,12 @@ import {
   keychainPersistenceSmokeIdentity,
   runKeychainPersistenceSmoke,
 } from './smoke-keychain-persistence';
+import {
+  createSavedLoginVault,
+  SavedLoginVault,
+  type SavedLoginKeychain,
+} from './saved-login-vault';
+import { readSavedPasswordsSmoke, runSavedPasswordsSmoke } from './smoke-saved-passwords';
 
 let removeIpcHandlers: (() => void) | undefined;
 let referenceDemoServers: ReferenceDemoServer[] = [];
@@ -104,6 +112,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 const callerContexts = new BrowserCallerContextService();
 const buildFlavor = readBrowserBuildFlavor(app.getAppPath());
+const savedPasswordsSmoke = readSavedPasswordsSmoke(process.env);
 const keychainSmokeIdentity = keychainPersistenceSmokeIdentity(
   browserApplicationName(buildFlavor),
   process.env,
@@ -117,7 +126,10 @@ if (
 ) {
   console.log(`ORYN_KEYCHAIN_PERSISTENCE_SMOKE_SCOPE ${JSON.stringify(keychainSmokeIdentity)}`);
 }
-if (process.env.LOCAL_AI_SMOKE_TEST === '1') {
+if (savedPasswordsSmoke) {
+  app.setPath('userData', savedPasswordsSmoke.profilePath);
+  app.setPath('sessionData', savedPasswordsSmoke.profilePath);
+} else if (process.env.LOCAL_AI_SMOKE_TEST === '1') {
   const configuredSmokeProfile = process.env.ORYN_SMOKE_PROFILE_ROOT;
   const smokeProfile = configuredSmokeProfile
     ? resolve(configuredSmokeProfile)
@@ -135,6 +147,45 @@ if (process.env.LOCAL_AI_SMOKE_TEST === '1') {
   app.setPath('userData', packagedProfileRoot(app.getPath('appData'), buildFlavor));
 }
 const browserData = new BrowserDataService(app.getPath('userData'));
+function publisherSaveFixture(): { origin: string; vault: SavedLoginVault } | undefined {
+  if (!app.isPackaged && app.commandLine.hasSwitch('use-mock-keychain')) {
+    const url = process.env.ORYN_TEST_PUBLISHER_ORIGIN;
+    const password = process.env.ORYN_TEST_PUBLISHER_PASSWORD;
+    const profileRoot = process.env.ORYN_PROFILE_ROOT;
+    if (!url || !password || !profileRoot) return undefined;
+    const { origin, hostname, protocol } = new URL(url);
+    if (
+      origin !== url ||
+      protocol !== 'https:' ||
+      !['localhost', '127.0.0.1', '[::1]'].includes(hostname)
+    )
+      return undefined;
+    const profile = realpathSync(profileRoot);
+    if (profile !== app.getPath('userData') && profile !== realpathSync(app.getPath('userData')))
+      return undefined;
+    if (!profile.startsWith(join(realpathSync(tmpdir()), 'oryn-'))) return undefined;
+    const file = join(app.getAppPath(), 'tests/electron/fixtures/publisher-save-test-keychain.cjs');
+    const createKeychain = createRequire(import.meta.url)(file) as (
+      profile: string,
+      origin: string,
+      password: string,
+    ) => SavedLoginKeychain;
+    return {
+      origin,
+      vault: new SavedLoginVault('publisher-test', () => createKeychain(profile, origin, password)),
+    };
+  }
+}
+const testPublisherSave = publisherSaveFixture();
+let sharedSavedLoginVault: SavedLoginVault | undefined;
+const getSavedLoginVault = () =>
+  testPublisherSave?.vault ??
+  (sharedSavedLoginVault ??= createSavedLoginVault({
+    profilePath: app.getPath('userData'),
+    flavor: app.isPackaged ? buildFlavor : 'source',
+    resourcesPath: process.resourcesPath,
+    appPath: app.getAppPath(),
+  }));
 const privateCleanup = new PrivateCleanupQueue(app.getPath('userData'));
 let privateCleanupReady = false;
 const huggingFaceCredentials = new HuggingFaceCredentialStore(
@@ -310,6 +361,7 @@ async function createBrowser(
   windowId?: string,
   openingURL?: string,
   privateMode = false,
+  transferredTab?: BrowserWindowControllerOptions['transferredTab'],
 ): Promise<BrowserWindowController> {
   if (privateMode && !privateCleanupReady) throw new Error('PRIVATE_CLEANUP_UNAVAILABLE');
   if (process.env.LOCAL_AI_SMOKE_TEST === '1') {
@@ -334,6 +386,7 @@ async function createBrowser(
     installNewTabProtocol(privateSession, { privateMode: true });
   }
   const controller = new BrowserWindowController(engine, callerContexts, scopedData, {
+    transferredTab,
     captureAccess: () => [
       ...new Map(
         [...windowData.values(), scopedData]
@@ -343,6 +396,8 @@ async function createBrowser(
     ],
     privateMode,
     session: privateSession,
+    publisherSaveOrigin: testPublisherSave?.origin,
+    savedLoginVault: getSavedLoginVault,
     openWindow: (url) => {
       void createBrowser(undefined, url, privateMode);
     },
@@ -439,6 +494,7 @@ async function createBrowser(
         all: () => [...browserControllers],
         rendererCrashes: () => browserFailureDiagnostics.rendererCrashes,
         admitsActions: () => !shutdownStarted,
+        savedLoginVault: getSavedLoginVault,
         data: (owner) => windowData.get(owner)!,
         create: async () => {
           await createBrowser();
@@ -448,8 +504,8 @@ async function createBrowser(
         },
         transfer: async (owner, tabId) => {
           if (owner.isPrivate) throw new Error('PRIVATE_TAB_MOVE_UNAVAILABLE');
-          const target = await createBrowser();
-          owner.tabs.transferTabTo(tabId, target.tabs);
+          if (!owner.tabs.canTransferTab(tabId)) return;
+          await createBrowser(undefined, undefined, false, { source: owner.tabs, tabId });
         },
       },
     );
@@ -3297,6 +3353,34 @@ if (!ownsProfileLock) app.quit();
 
 app.whenReady().then(async () => {
   if (!ownsProfileLock) return;
+  if (savedPasswordsSmoke) {
+    try {
+      if (
+        !app.isPackaged ||
+        app.commandLine.hasSwitch('use-mock-keychain') ||
+        (savedPasswordsSmoke.phase !== 'unavailable' && buildFlavor !== 'release')
+      ) {
+        throw new Error('Saved passwords smoke requires a packaged app and real Keychain access.');
+      }
+      if (savedPasswordsSmoke.phase === 'replace' || savedPasswordsSmoke.phase === 'verify') {
+        app.focus({ steal: true });
+      }
+      const vault = createSavedLoginVault({
+        profilePath: savedPasswordsSmoke.profilePath,
+        flavor: buildFlavor,
+        resourcesPath: process.resourcesPath,
+        appPath: app.getAppPath(),
+      });
+      const result = await runSavedPasswordsSmoke(savedPasswordsSmoke, vault);
+      process.stdout.write(`ORYN_SAVED_PASSWORDS_SMOKE_RESULT ${JSON.stringify(result)}\n`, () =>
+        app.exit(0),
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unexpected smoke test failure.';
+      process.stderr.write(`Saved passwords smoke: ${message}\n`, () => app.exit(1));
+    }
+    return;
+  }
   try {
     const cleanup = privateCleanup.recover();
     privateCleanupReady = cleanup.failed === 0;
@@ -3472,8 +3556,20 @@ function installApplicationMenu(): void {
     {
       label: 'View',
       submenu: [
-        { role: 'reload' },
-        { role: 'forceReload' },
+        {
+          label: 'Reload',
+          accelerator: 'CmdOrCtrl+R',
+          click: (_item, window) => {
+            [...browserControllers].find((item) => item.window === window)?.reload();
+          },
+        },
+        {
+          label: 'Force Reload',
+          accelerator: 'CmdOrCtrl+Shift+R',
+          click: (_item, window) => {
+            [...browserControllers].find((item) => item.window === window)?.reload('hard');
+          },
+        },
         { role: 'toggleDevTools' },
         { type: 'separator' },
         { role: 'resetZoom' },
@@ -3536,7 +3632,10 @@ function openUpdatesAndCheck(): void {
   const controller =
     [...browserControllers].find((candidate) => candidate.window.isFocused()) ??
     [...browserControllers][0];
-  controller?.trustedWebContents.send(IPC.browserOpenPanel, 'settings');
+  if (controller) {
+    controller.trustedWebContents.focus();
+    controller.trustedWebContents.send(IPC.browserOpenPanel, 'settings');
+  }
   void appUpdates.check(true);
 }
 

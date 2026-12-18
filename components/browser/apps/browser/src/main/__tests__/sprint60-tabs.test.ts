@@ -19,6 +19,7 @@ vi.mock('electron', () => ({
       mainFrame = { url: '', processId: 1, routingId: 1 };
       navigationHistory = { canGoBack: () => false, canGoForward: () => false };
       session = {
+        clearCache: vi.fn().mockResolvedValue(undefined),
         fetch: vi.fn(),
         setPermissionRequestHandler: vi.fn(),
         setPermissionCheckHandler: vi.fn(),
@@ -30,6 +31,8 @@ vi.mock('electron', () => ({
       isDestroyed = () => this.destroyed;
       setZoomFactor = vi.fn();
       setWindowOpenHandler = vi.fn();
+      reload = vi.fn();
+      reloadIgnoringCache = vi.fn();
       loadURL = vi.fn(async (url: string) => {
         this.emit('did-start-navigation', {}, url, false, true);
         this.url = this.mainFrame.url = url;
@@ -67,6 +70,45 @@ function setup(profilePath?: string) {
 
 const favicon = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"/%3E';
 
+describe('tab reload modes', () => {
+  it('only bypasses the cache for a hard reload', () => {
+    const { manager } = setup();
+    const contents = manager.createTab().view.webContents;
+
+    manager.reload();
+    expect(contents.reload).toHaveBeenCalledOnce();
+    expect(contents.reloadIgnoringCache).not.toHaveBeenCalled();
+
+    manager.reload('hard');
+    expect(contents.reloadIgnoringCache).toHaveBeenCalledOnce();
+    expect(contents.session.clearCache).not.toHaveBeenCalled();
+  });
+
+  it('waits for the selected tab’s session cache and reloads that tab after a switch', async () => {
+    const { manager } = setup();
+    const tab = manager.createTab();
+    const other = manager.createTab('https://example.test/other', false);
+    const contents = tab.view.webContents;
+    let finish!: () => void;
+    vi.mocked(contents.session.clearCache).mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+
+    const reloading = manager.reload('empty-cache');
+    expect(contents.session.clearCache).toHaveBeenCalledOnce();
+    expect(contents.reloadIgnoringCache).not.toHaveBeenCalled();
+    manager.activateTab(other.tabId);
+    finish();
+    await reloading;
+
+    expect(contents.reloadIgnoringCache).toHaveBeenCalledOnce();
+    expect(other.view.webContents.reloadIgnoringCache).not.toHaveBeenCalled();
+    expect(other.view.webContents.session.clearCache).not.toHaveBeenCalled();
+  });
+});
+
 describe('open-tab favicon cache', () => {
   it('restores saved icons before inactive pages load and retains them during activation', async () => {
     const first = setup();
@@ -82,6 +124,7 @@ describe('open-tab favicon cache', () => {
     });
     // App shutdown preserves the open-tab snapshot for the next launch.
     await first.manager.closeAll();
+    expect(first.data.sessions.listRecentlyClosed()).toEqual([]);
     const restarted = setup(first.path);
     const saved = restarted.data.sessions.getRestoreState();
     restarted.manager.batch(() => {
@@ -110,7 +153,7 @@ describe('open-tab favicon cache', () => {
     expect(data.sessions.getRestoreState().openTabs).toEqual([
       expect.objectContaining({ tabId: first.tabId, favicon }),
     ]);
-    expect(data.sessions.listRecentlyClosed().every((tab) => tab.favicon === undefined)).toBe(true);
+    for (const tab of data.sessions.listRecentlyClosed()) expect(tab).not.toHaveProperty('favicon');
     await manager.closeTab(first.tabId);
     expect(manager.getTabs()[0]?.url).toBe(ORYN_NEW_TAB_URL);
     expect(readFileSync(data.paths.session, 'utf8')).not.toContain('data:image/');
@@ -237,6 +280,105 @@ describe('tab teardown state updates', () => {
     });
     expect(() => contents.emit('did-stop-loading')).not.toThrow();
     expect(manager.getTabs()[0]?.url).toBe(ORYN_NEW_TAB_URL);
+  });
+});
+
+describe('Sprint 67 closed-tab recovery', () => {
+  it('keeps the newest 25 independent closures and can reopen five sequentially', async () => {
+    const { manager, data } = setup();
+    const url = 'https://duplicate.example/';
+    manager.createTab();
+    for (let index = 0; index < 26; index++) {
+      const tab = manager.createTab(index === 0 ? 'https://discarded.example/' : url, false, {
+        lazy: true,
+      });
+      await manager.closeTab(tab.tabId);
+    }
+    const entries = data.sessions.listRecentlyClosed();
+    expect(entries).toHaveLength(25);
+    expect(entries.every((entry) => entry.url === url)).toBe(true);
+    expect(new Set(entries.map((entry) => entry.closureId)).size).toBe(25);
+
+    const older = entries.at(-1)!;
+    expect(manager.reopenRecentlyClosed(older.closureId)?.url).toBe(url);
+    expect(manager.reopenRecentlyClosed(older.closureId)).toBeUndefined();
+    const restoredIds = new Set<string>();
+    for (let index = 0; index < 5; index++) {
+      const snapshot = vi.fn(() => data.sessions.listRecentlyClosed().length);
+      manager.once('state-changed', snapshot);
+      restoredIds.add(manager.reopenRecentlyClosed()!.tabId);
+      expect(snapshot).toHaveReturnedWith(23 - index);
+      expect(data.sessions.listRecentlyClosed().map((entry) => entry.closureId)).toEqual(
+        entries.slice(index + 1, -1).map((entry) => entry.closureId),
+      );
+    }
+    expect(restoredIds.size).toBe(5);
+  });
+
+  it('keeps an exact selection through a canceled close and failed creation', async () => {
+    const { manager, data } = setup();
+    const workspace = data.experience.createWorkspace('Restored workspace');
+    const island = data.experience.createIsland(workspace.workspaceId, 'Restored island', 0);
+    const tab = manager.createTab('https://one.example/', true, {
+      workspaceId: workspace.workspaceId,
+      islandId: island.islandId,
+      pinned: true,
+    });
+    const close = vi.spyOn(tab.view.webContents, 'close');
+    const title = vi.spyOn(tab.view.webContents, 'getTitle').mockReturnValue('Unaccepted title');
+    close.mockImplementationOnce(() => {
+      tab.view.webContents.emit('will-prevent-unload', { preventDefault: vi.fn() });
+    });
+    await expect(manager.closeTab(tab.tabId)).resolves.toBe(false);
+    expect(data.sessions.listRecentlyClosed()).toEqual([]);
+    title.mockReturnValue('Accepted title');
+    await expect(manager.closeTab(tab.tabId)).resolves.toBe(true);
+    const [closed] = data.sessions.listRecentlyClosed();
+    expect(closed?.title).toBe('Accepted title');
+    manager.freezeForRestart();
+    expect(() => manager.reopenRecentlyClosed(closed!.closureId)).toThrow('BROWSER_RESTARTING');
+    expect(data.sessions.listRecentlyClosed()).toEqual([closed]);
+    manager.cancelRestart();
+    const activeBefore = manager.getActiveTabId();
+    vi.spyOn(data.sessions, 'saveOpenTabs').mockImplementationOnce(() => {
+      throw new Error('test session write failure');
+    });
+    expect(() => manager.reopenRecentlyClosed(closed!.closureId)).toThrow(
+      'test session write failure',
+    );
+    expect(manager.getTabs().map((entry) => entry.tabId)).toEqual([activeBefore]);
+    expect(data.sessions.listRecentlyClosed()).toEqual([closed]);
+    expect(manager.reopenRecentlyClosed(closed!.closureId)).toMatchObject({
+      url: 'https://one.example/',
+      workspaceId: workspace.workspaceId,
+      islandId: island.islandId,
+      pinned: true,
+    });
+    expect(data.sessions.listRecentlyClosed()).toEqual([]);
+    expect(manager.reopenRecentlyClosed()).toBeUndefined();
+  });
+
+  it('records accepted workspace deletion closures and falls back when restoring their tabs', async () => {
+    const { manager, data } = setup();
+    manager.createTab();
+    const workspace = data.experience.createWorkspace('Removed workspace');
+    const island = data.experience.createIsland(workspace.workspaceId, 'Removed island', 0);
+    const tab = manager.createTab('https://workspace.example/', true, {
+      workspaceId: workspace.workspaceId,
+      islandId: island.islandId,
+    });
+    await expect(manager.closeTabs([tab.tabId])).resolves.toBe(true);
+    data.experience.deleteWorkspace(workspace.workspaceId);
+    manager.recoverOrganization();
+
+    expect(data.sessions.listRecentlyClosed()).toMatchObject([
+      { url: 'https://workspace.example/', title: 'Fixture', workspaceId: workspace.workspaceId },
+    ]);
+    expect(manager.reopenRecentlyClosed()).toMatchObject({
+      url: 'https://workspace.example/',
+      workspaceId: 'workspace_default',
+      islandId: undefined,
+    });
   });
 });
 

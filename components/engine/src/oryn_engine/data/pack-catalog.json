@@ -29,17 +29,17 @@
       },
       {
         "packId": "oryn.diffusers-pytorch",
-        "version": "0.12.0",
+        "version": "0.13.0",
         "publisher": "oryn.first-party",
-        "manifestDigest": "edfe5276ee735475b864e11bfe8f78a67ed17f7004261d64b5438082a1f8db3e",
+        "manifestDigest": "551327ab79ac54d41260b975f005a7e777ae34cad4fe38058741e54d5757c62e",
         "abi": "1",
-        "dependencyClosure": "diffusers0.43.0-423ab905-multiref1-music31-h31-transformers5.24.1-torch2.15-py312",
+        "dependencyClosure": "diffusers0.43.0-423ab905-multiref1-music31-h31-transformers5.27.1-torch2.15-accelerate1.16-bnb0.51-py312",
         "platforms": [
           "macos-arm64"
         ],
         "distribution": "bundled",
         "artifact": null,
-        "minimumSafeVersion": "0.12.0",
+        "minimumSafeVersion": "0.13.0",
         "revokedVersions": [],
         "license": {
           "summary": "Apache-2.0 core with composite runtime dependencies",
@@ -71,17 +71,17 @@
       },
       {
         "packId": "oryn.llama-cpp",
-        "version": "0.6.0",
+        "version": "0.7.0",
         "publisher": "oryn.first-party",
-        "manifestDigest": "95a4d6e6e7594ad3fcc1c185fe37cde8c3308fbe571655f42aac7b129f457b85",
+        "manifestDigest": "b9b2ace57d5370a75ad5215790fb0c17711cdcee86c6c44c8ceca5ac381f6f5d",
         "abi": "1",
-        "dependencyClosure": "llama.cpp-v1.1.0-b12774-17152752-mtmd3-translation1-pillow12.3-abi1",
+        "dependencyClosure": "llama.cpp-v1.2.0-b13368-7b923e60-mtmd3-translation1-pillow12.3-abi1",
         "platforms": [
           "macos-arm64"
         ],
         "distribution": "bundled",
         "artifact": null,
-        "minimumSafeVersion": "0.6.0",
+        "minimumSafeVersion": "0.7.0",
         "revokedVersions": [],
         "license": {
           "summary": "MIT native runtime",
@@ -92,17 +92,17 @@
       },
       {
         "packId": "oryn.mflux-mlx",
-        "version": "0.9.0",
+        "version": "0.10.0",
         "publisher": "oryn.first-party",
-        "manifestDigest": "00c2f0817e2b02548dd2381f7f89977518fbf982bdee511ca73f16b1ac2aa7ee",
+        "manifestDigest": "0cb689dfa3c0f7f551b146b510f7ed12f7e95f73210bdf25c43d326ecf66095f",
         "abi": "1",
-        "dependencyClosure": "mflux0.24-8a7fd0a4-provider7-mlx0.32.5-tf5.24.1-py312",
+        "dependencyClosure": "mflux0.24-8a7fd0a4-provider7-mlx0.32.5-tf5.24.1-hub1.33.0-torch2.15-py312",
         "platforms": [
           "macos-arm64"
         ],
         "distribution": "bundled",
         "artifact": null,
-        "minimumSafeVersion": "0.9.0",
+        "minimumSafeVersion": "0.10.0",
         "revokedVersions": [],
         "license": {
           "summary": "MIT MFlux adapter with composite runtime dependencies",
@@ -113,17 +113,17 @@
       },
       {
         "packId": "oryn.mlx-audio",
-        "version": "0.2.0",
+        "version": "0.4.0",
         "publisher": "oryn.first-party",
-        "manifestDigest": "1e0be04f63e6186857cab8d761d43acce6205f5ab37d1b55319bd804013811a2",
+        "manifestDigest": "f75c21232357509030ab879bf6115cc28d3ce81ddc57555f73c4f9b12b619ca9",
         "abi": "1",
-        "dependencyClosure": "mlx-audio0.6.8-lm0.32.2-shared-mlx0.32.5-tf5.24.1-py312",
+        "dependencyClosure": "mlx-audio0.6.12-lm0.32.2-shared-mlx0.32.5-tf5.27.1-py312",
         "platforms": [
           "macos-arm64"
         ],
         "distribution": "bundled",
         "artifact": null,
-        "minimumSafeVersion": "0.2.0",
+        "minimumSafeVersion": "0.4.0",
         "revokedVersions": [],
         "license": {
           "summary": "MIT MLX-Audio with composite audio runtime dependencies",
@@ -134,17 +134,17 @@
       },
       {
         "packId": "oryn.mlx-lm",
-        "version": "0.12.0",
+        "version": "0.13.0",
         "publisher": "oryn.first-party",
-        "manifestDigest": "d9021b0528a1460379251a088c3f417e9acb8b1c2198869e2eceaebcbe2a424d",
+        "manifestDigest": "eb484e5b98cdbc188b7f1f9c7d0b9a417342ff854cfa9031bb6840d435f82381",
         "abi": "1",
-        "dependencyClosure": "mlx-lm0.32.2-vlm0.8.1-gemma4mm1-prism1-boldingmtp1-kolibri1-shared-mlx0.32.5-py312",
+        "dependencyClosure": "mlx-lm0.32.2-vlm0.8.5-gemma4mm1-prism1-boldingmtp1-kolibri1-shared-mlx0.32.5-py312",
         "platforms": [
           "macos-arm64"
         ],
         "distribution": "bundled",
         "artifact": null,
-        "minimumSafeVersion": "0.12.0",
+        "minimumSafeVersion": "0.13.0",
         "revokedVersions": [],
         "license": {
           "summary": "MIT MLX-LM with composite dependencies",
@@ -197,17 +197,17 @@
       },
       {
         "packId": "oryn.transformers-pytorch",
-        "version": "0.34.0",
+        "version": "0.35.0",
         "publisher": "oryn.first-party",
-        "manifestDigest": "f6ae71ac75b640b49bcc925e9421156c31f6588c6e77c423749e128cfc025d6c",
+        "manifestDigest": "e104080b63c87f4f5152d4fdb945e95082b431a1f5a04e5fbf0f4e836583af61",
         "abi": "1",
-        "dependencyClosure": "oryn-engine-tf5.24.1-torch2.15-native32-numericarchive5-wide-retrieval-librosa0.11-ct2-4.9.1-py312",
+        "dependencyClosure": "oryn-engine-tf5.27.1-torch2.15-native32-numericarchive5-wide-retrieval-librosa0.11-ct2-4.9.3-py312",
         "platforms": [
           "macos-arm64"
         ],
         "distribution": "bundled",
         "artifact": null,
-        "minimumSafeVersion": "0.34.0",
+        "minimumSafeVersion": "0.35.0",
         "revokedVersions": [],
         "license": {
           "summary": "Apache-2.0 core with composite runtime dependencies",
@@ -221,7 +221,7 @@
   "integrity": {
     "algorithm": "rsa-sha256",
     "keyId": "oryn-sprint47-development-2026",
-    "digest": "b7c090f3f18fb59b2033970dd61f087370a640b9dafcc32a15a6cb023ddd1bad",
-    "signature": "Ki0MO0v710D77IDmo0Ylx/jAmqgibuR7So4MYuIPUdbDI/IZOUlmMKBktTYDzhrcevFa3TjEmpBZY527CCmlII/a36jUe1ePwujHo075LMTJCEt37HCA9+YipuwWMO6LobiQWctHTZA0unYfGeWOaG/vts7jdZ+GPehoNZgAeEi8hxtmWtTKBPxylf6t/CxgOTIZB1OSPK+/iQ0mfi960wO08nRQWh1lBEshnv7S+Q0lNEzhd+qbweYSpEQQwUfMEpLilBFJlduUZ3iavjw9QhzDZk3TKKB1bIPfEqb2pMp18EQ4qgKkD1BZToYgNff1pLTnRPQ9Ya+gc28EBPv1QJ0TL21c29+/YHCsTAacfuIw6mFC9wHSbzPaihfd0ZJiUfUVmZrYEzYxABmhhxEQFcVc740v3IqLeC9SWqvh3oT3P6fQH1m5klp0NUF+78w8IakyNTwCGSK0EHePBw/4OsVe22S5WCoG8vD5kCTjKUxQsqhbbrMusEBmXuSe15P/"
+    "digest": "bcb4a126cc08cedbff0ba2609f77a372abe019aabf6c9b231ce5ba2e705fdeb6",
+    "signature": "e2AmKC37dg/7dFhWHQfetfIU0eFIItmsf3IomM4hI2A9Y8mqni1xYdRAHuiexLBCEYSTz5QSAv9izUgzEbUio9h8VYugyYyi+QFU5H23bkvRl9ypmEkghs/b/D0mJFNnljJyr2MnUHjENHKqTF62z9OU1iGv8JxIaBjNfR8iwyeTFyiOy7v3aXy9bb+eWQRDbYwCtWwrshL2H9nIvbsffLayhT4nadwuCUMS1vQzns2M/7VA5t1qq+ZtHZPEEiFqHkQxXgIoK4V3XavD6eXMkE5by2WVG1GK42bPHx7DQin1SI4d6Nlk/KVjC2GiZJjJ9zZCGzjQd2u3xZgZwBF1RvzBbTnCp0RIme2+9mPbgtjzoHoC8ytpwqoVBCEKJJG5F2XphRaa6YVp6eugHtBOPcs8LYvDOnLpSrVgNCcC+MnhoXflezluC2PRq+3x9OtwOvscpiObKJwn3aeskJBJUaq/Cz0Ew5EsUOcIgdzd111ATpEr9zcVtzr8tTZ5YJzY"
   }
 }

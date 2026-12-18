@@ -3,14 +3,14 @@
     "kind": "runtime-pack",
     "schemaVersion": 1,
     "packId": "oryn.diffusers-pytorch",
-    "version": "0.12.0",
+    "version": "0.13.0",
     "publisher": "oryn.first-party",
     "abi": "1",
     "runtime": {
       "kind": "python",
       "entrypoint": "oryn_engine.runtime_packs.diffusers_worker"
     },
-    "dependencyClosure": "diffusers0.43.0-423ab905-multiref1-music31-h31-transformers5.24.1-torch2.15-py312",
+    "dependencyClosure": "diffusers0.43.0-423ab905-multiref1-music31-h31-transformers5.27.1-torch2.15-accelerate1.16-bnb0.51-py312",
     "runners": [
       {
         "runnerId": "diffusers.pipeline",
@@ -45,7 +45,7 @@
   "integrity": {
     "algorithm": "rsa-sha256",
     "keyId": "oryn-sprint47-development-2026",
-    "digest": "edfe5276ee735475b864e11bfe8f78a67ed17f7004261d64b5438082a1f8db3e",
-    "signature": "niWFEY4+XCNm8tCrmV5vbvb+SBk/4EZbbdGIERbRcnwsfRSwYp+nLdbkcbOzAVrOXKEkAE8TdoVF+DPbiFoAtg8WaBLPMgSsiGYrhVP1+d9M2ogMHkEEY5PE54hwGLwABmSGVZ5wS+QwHWCLZBBnS88F0e5ed/ogIhKzK3NUiPdaUnfQOy/MXd5HksDBu/ajzAedUTMeoNQANTAmHLrgz6G7nGr8vLQFsH1V/N/HDLWD1EdyaTnn8GF9Akz5x5lIy9bwfbmWaUMIDstmkWQ2XX7A0X/nuDzSU/PNj15mrg9exmw04WFpJc6rm0VYuIuKkb950dYDupigDoKkWlrLTQHNaSPAl60vgYbrPbdKhYCGylH5xvi9dN/GQAQG3713FuLa68MH9PeIX2XnSDb5OGJGtPfpBwOPdl+Adxe8USM3uefCbGQ7UitrGjfj66h6+rWmytWumpMu+0djZVU3+XOWuGhsDF8o3yqoJvN88UNgJb0vJXCz9j0xPQVb156F"
+    "digest": "551327ab79ac54d41260b975f005a7e777ae34cad4fe38058741e54d5757c62e",
+    "signature": "Iri4KDd10qdAWt5tb3RAS5yMO+MQ76lnDwsUJe+nOWehtPboX8yTkTJuPBykH77Y6/6Pl+6idY6njPeyqlFBDo44z5J3gLK0dZDHFi6JXjkxsejdV5HMVxYzsPLQdED2altBPLkVDGbwrRdjT5YHs6mqFKCRrhW74HWo2jCSR83kbrjbudHVp5aboITCRGoBmL5FWmi/hma/jkRQTYDe0IQk2kXH780GSk/93WMWeyUQ+xKtboEbDvceKYGB+byL0ZM/rbd3b2JAySwry0p63HY/76zFjtAMfh8s84X1I+sj8IOQrof6S/sWyT+f00nMxoUhNJctYY6TCYpNbuQw/GsCe3rAP9MzQ+ZwwIrAE9Amzu5CjJPazteNV81ZIJglasiuff5YYWe5cjx99TFUjdQfIlHB0cMO8tTd0A+8wdWY9BiGYIFFyyaaUqM5fPzYUh1qz+NTv95ALVXL12HhK4i9IK9FaczeZcWzZj8Xyi3L1CmWDoraMG+NDXmF+k8W"
   }
 }

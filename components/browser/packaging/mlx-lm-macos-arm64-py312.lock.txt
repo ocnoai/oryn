@@ -76,9 +76,9 @@ protobuf==7.35.1 \
 
 # Sealed Qwen image inference uses only the base + MLX foundations. Optional audio,
 # serving and training entrypoints and their dependencies are not admitted.
-mlx-vlm==0.8.1 \
-    --hash=sha256:00e8b08357f6d86a528039cf97392df3c3f950bb1b83494fd3d331fdf819c3af \
-    --hash=sha256:4cf5387abb2fe14362740fe9db072ac546fbc1244854b861ec619c903c109e9f
+mlx-vlm==0.8.5 \
+    --hash=sha256:5754d4d75dbfc608fd2836d211d75db039cd506481f7f1000baf038d7126cb29 \
+    --hash=sha256:7c5220d0d69191fca2c1d26713307002fd1a5cf24d32e740a404ed2dc56010e8
 
 requests==2.34.2 \
     --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0 \

@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  Fragment,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { Button, Icon, IconButton, type IconName } from './ui';
 
 type Choice = {
@@ -13,16 +21,21 @@ type Choice = {
 type DialogOptions = {
   description?: string;
   icon?: IconName;
+  signal?: AbortSignal;
+  focusCancel?: boolean;
 };
 
-type Request = DialogOptions & {
+type Request = Omit<DialogOptions, 'signal'> & {
+  id: number;
   title: string;
   initial?: string;
   credentials?: boolean;
   choices?: Choice[];
-  resolve: (value: string | null) => void;
+  renderForm?: (close: () => void) => ReactNode;
+  finish: (value: string | null) => void;
 };
 let pending: Request | null = null;
+let nextDialogId = 0;
 const listeners = new Set<() => void>();
 function publish() {
   for (const listener of listeners) listener();
@@ -43,10 +56,29 @@ export function requestChoice(
 ): Promise<string | null> {
   return request({ ...options, title, choices });
 }
-function request(value: Omit<Request, 'resolve'>): Promise<string | null> {
-  if (pending) return Promise.resolve(null);
+export function requestBrowserForm(
+  title: string,
+  renderForm: (close: () => void) => ReactNode,
+  signal: AbortSignal,
+): Promise<void> {
+  return request({ title, renderForm, signal }).then(() => undefined);
+}
+function request({
+  signal,
+  ...value
+}: Omit<Request, 'finish' | 'id'> & { signal?: AbortSignal }): Promise<string | null> {
+  if (pending || signal?.aborted) return Promise.resolve(null);
   return new Promise((resolve) => {
-    pending = { ...value, resolve };
+    const finish = (result: string | null) => {
+      if (pending?.finish !== finish) return;
+      signal?.removeEventListener('abort', abort);
+      pending = null;
+      publish();
+      resolve(result);
+    };
+    const abort = () => finish(null);
+    signal?.addEventListener('abort', abort, { once: true });
+    pending = { ...value, id: ++nextDialogId, finish };
     publish();
   });
 }
@@ -67,41 +99,101 @@ export function BrowserDialog() {
     },
     () => pending,
   );
-  return current ? <Dialog key={current.title} request={current} /> : null;
+  if (!current) return null;
+  return (
+    <Fragment key={current.id}>
+      {current.renderForm ? (
+        current.renderForm(() => current.finish(null))
+      ) : (
+        <Dialog request={current} />
+      )}
+    </Fragment>
+  );
 }
-function Dialog({ request }: { request: Request }) {
+
+export function BrowserModal({
+  title,
+  description,
+  icon,
+  close,
+  closeDisabled,
+  className,
+  focusCancel,
+  children,
+}: {
+  title: string;
+  description?: string;
+  icon?: IconName;
+  close: () => void;
+  closeDisabled?: boolean;
+  className?: string;
+  focusCancel?: boolean;
+  children: ReactNode;
+}) {
   const element = useRef<HTMLDialogElement>(null);
-  const [value, setValue] = useState(request.initial ?? '');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const finish = (result: string | null) => {
-    pending = null;
-    publish();
-    request.resolve(result);
-  };
-  useEffect(() => {
+  const titleId = useId();
+  const descriptionId = useId();
+  useLayoutEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    element.current?.showModal();
-    element.current
-      ?.querySelector<HTMLElement>(
-        'input, .browser-dialog-choice:not(:disabled), .browser-dialog-actions button',
-      )
-      ?.focus();
+    const dialog = element.current;
+    dialog?.showModal();
+    const initialFocus = focusCancel
+      ? '.browser-dialog-actions button'
+      : 'input:not(:disabled), .browser-dialog-choice:not(:disabled), .browser-dialog-actions button';
+    dialog?.querySelector<HTMLElement>(initialFocus)?.focus();
     return () => {
+      if (dialog?.open) dialog.close?.();
       if (previous?.isConnected) previous.focus();
     };
-  }, []);
+  }, [focusCancel]);
   return (
     <dialog
       ref={element}
-      className="browser-input-dialog"
-      aria-labelledby="browser-dialog-title"
-      aria-describedby={request.description ? 'browser-dialog-description' : undefined}
+      className={className ? `browser-input-dialog ${className}` : 'browser-input-dialog'}
+      aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
       data-trusted-overlay="true"
       onCancel={(event) => {
         event.preventDefault();
-        finish(null);
+        if (!closeDisabled) close();
       }}
+    >
+      <div className="browser-dialog-header">
+        {icon && (
+          <span className="browser-dialog-mark">
+            <Icon name={icon} />
+          </span>
+        )}
+        <div className="browser-dialog-heading">
+          <h2 id={titleId}>{title}</h2>
+          {description && <p id={descriptionId}>{description}</p>}
+        </div>
+        <IconButton
+          className="browser-dialog-close"
+          icon="close"
+          label={`Close ${title}`}
+          onClick={close}
+          type="button"
+          disabled={closeDisabled}
+        />
+      </div>
+      {children}
+    </dialog>
+  );
+}
+
+function Dialog({ request }: { request: Request }) {
+  const [value, setValue] = useState(request.initial ?? '');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const { finish } = request;
+  return (
+    <BrowserModal
+      title={request.title}
+      description={request.description}
+      icon={request.icon}
+      focusCancel={request.focusCancel}
+      close={() => finish(null)}
     >
       <form
         onSubmit={(event) => {
@@ -120,24 +212,6 @@ function Dialog({ request }: { request: Request }) {
             );
         }}
       >
-        <div className="browser-dialog-header">
-          {request.icon && (
-            <span className="browser-dialog-mark">
-              <Icon name={request.icon} />
-            </span>
-          )}
-          <div className="browser-dialog-heading">
-            <h2 id="browser-dialog-title">{request.title}</h2>
-            {request.description && <p id="browser-dialog-description">{request.description}</p>}
-          </div>
-          <IconButton
-            className="browser-dialog-close"
-            icon="close"
-            label={`Close ${request.title}`}
-            onClick={() => finish(null)}
-            type="button"
-          />
-        </div>
         {request.choices ? (
           <div className="browser-dialog-choices">
             {request.choices.map((choice, index) => (
@@ -158,7 +232,9 @@ function Dialog({ request }: { request: Request }) {
                   </span>
                 )}
                 <span className="browser-dialog-choice-copy">
-                  <span id={`browser-dialog-choice-${index}`}>{choice.label}</span>
+                  <span dir="auto" id={`browser-dialog-choice-${index}`}>
+                    {choice.label}
+                  </span>
                   {choice.description && (
                     <small id={`browser-dialog-choice-description-${index}`}>
                       {choice.description}
@@ -211,6 +287,6 @@ function Dialog({ request }: { request: Request }) {
           )}
         </div>
       </form>
-    </dialog>
+    </BrowserModal>
   );
 }

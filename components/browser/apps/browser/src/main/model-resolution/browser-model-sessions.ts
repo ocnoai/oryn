@@ -17,10 +17,11 @@ import type {
 import type { BrowserCallerContext, BrowserCallerContextService } from '../browser-caller-context';
 import type { LocalAIPermissionStore } from './local-ai-permission-store';
 import type { ModelPreferenceStore } from './model-preference-store';
-import type { ModelResolver } from './model-resolver';
+import { ModelResolutionError, type ModelResolver } from './model-resolver';
 import type { PermissionPromptCoordinator } from './permission-prompt-coordinator';
 import { validateModelRequest } from './model-request';
 import type { ModelRequest, ModelResolution, ModelResolutionResult } from './types';
+import type { OperationAttempt } from './local-ai-operation-retry';
 import {
   isOrynVerified,
   isUserTrustEligible,
@@ -67,6 +68,9 @@ export interface BrowserModelRequestOptions {
   operationId: string;
   signal?: AbortSignal;
   onProgress?: (progress: BrowserModelRequestProgress) => void;
+  onResolved?: (result: ModelResolutionResult) => void;
+  trustedChoice?: { model: ResolvedModelRef; rememberSiteChoice: boolean };
+  retry?: OperationAttempt;
 }
 
 export interface BrowserModelSession {
@@ -81,6 +85,7 @@ export interface BrowserModelSession {
   capabilities: EngineSessionAttached['technicalCapabilities'];
   request: ModelRequest;
   taskProfile?: TaskProfile;
+  retry?: OperationAttempt;
 }
 
 export class BrowserModelSessionError extends Error {
@@ -148,7 +153,13 @@ export class BrowserModelSessionRegistry {
       origin: owner.origin,
       inventory: inventory.models,
       signal: options.signal,
+      userOverride: options.trustedChoice?.model,
     });
+    if (options.trustedChoice && (
+      modelKey(options.trustedChoice.model) !== modelKey(result.resolution.resolvedModel) ||
+      !['certified', 'compatible'].includes(result.resolution.compatibility)
+    )) throw new ModelResolutionError('MODEL_NOT_EXECUTABLE', 'The selected replacement is no longer compatible.');
+    options.onResolved?.(result);
     let key = permissionKey(owner.origin, role, result);
     const existingDecision = this.permissions.decision(key);
     if (existingDecision === 'deny' || existingDecision === 'revoked') {
@@ -159,14 +170,16 @@ export class BrowserModelSessionRegistry {
       (existingDecision !== 'always-allow' && existingDecision !== 'allow-once')
     ) {
       options.onProgress?.({ stage: 'awaiting-permission' });
-      const response = await this.prompts.request(owner.origin, role, result, options.signal, () =>
-        options.onProgress?.({ stage: 'awaiting-model-choice' }),
+      const response = await this.prompts.request(
+        owner.origin, role, result, options.signal,
+        () => options.onProgress?.({ stage: 'awaiting-model-choice' }),
+        Boolean(options.trustedChoice),
       );
       if (response.action === 'deny') {
         // Dismissing this request must not silently create a permanent site block.
         throw new BrowserModelSessionError('USER_DENIED');
       }
-      if (response.selectedModel) {
+      if (response.selectedModel && !options.trustedChoice) {
         result = await this.resolver.resolve(validatedRequest, {
           origin: owner.origin,
           inventory: inventory.models,
@@ -174,6 +187,7 @@ export class BrowserModelSessionRegistry {
           signal: options.signal,
         });
         key = permissionKey(owner.origin, role, result);
+        options.onResolved?.(result);
         if (response.rememberSiteChoice) {
           this.preferences.setSite(owner.origin, role, response.selectedModel);
         }
@@ -198,6 +212,10 @@ export class BrowserModelSessionRegistry {
       true,
       taskRequirementsFrom(validatedRequest.requirements),
     );
+    if (options.signal?.aborted) {
+      await this.engine.releaseModelSession(sessionId);
+      throwIfAborted(options.signal);
+    }
     if (
       taskRequirementFailures(
         attached.taskProfile,
@@ -219,7 +237,10 @@ export class BrowserModelSessionRegistry {
       capabilities: attached.technicalCapabilities,
       ...(attached.taskProfile ? { taskProfile: structuredClone(attached.taskProfile) } : {}),
       request: structuredClone(validatedRequest),
+      ...(options.retry ? { retry: options.retry } : {}),
     });
+    if (options.trustedChoice?.rememberSiteChoice)
+      this.preferences.setSite(owner.origin, role, options.trustedChoice.model);
     this.sessions.set(sessionId, session);
     options.onProgress?.({ stage: 'ready', sessionId });
     return session;

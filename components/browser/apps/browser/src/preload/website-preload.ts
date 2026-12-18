@@ -8,10 +8,19 @@ const localAI: InjectedLocalAI = Object.freeze({
     ipcRenderer.invoke('local-ai:get-capabilities') as ReturnType<
       InjectedLocalAI['getCapabilities']
     >,
-  requestModel: (operationId: string, request: unknown) =>
-    ipcRenderer.invoke('local-ai:model-request', operationId, request) as Promise<
+  requestModel: (operationId: string, request: unknown, operation?: Parameters<InjectedLocalAI['requestModel']>[2]) =>
+    ipcRenderer.invoke('local-ai:model-request', operationId, request, operation) as Promise<
       WebsiteBridgeResult<unknown>
     >,
+  finishOperation: (operation: Parameters<InjectedLocalAI['finishOperation']>[0], status: Parameters<InjectedLocalAI['finishOperation']>[1]) =>
+    ipcRenderer.invoke('local-ai:operation-finish', operation, status) as Promise<void>,
+  releaseOperation: (id: string) =>
+    ipcRenderer.invoke('local-ai:operation-release', id) as Promise<void>,
+  onOperationRetry(listener: Parameters<InjectedLocalAI['onOperationRetry']>[0]) {
+    const handler = (_event: Electron.IpcRendererEvent, operation: Parameters<typeof listener>[0]) => listener(operation);
+    ipcRenderer.on('local-ai:operation-retry', handler);
+    return () => ipcRenderer.removeListener('local-ai:operation-retry', handler);
+  },
   cancelModelRequest: (operationId: string) =>
     ipcRenderer.invoke('local-ai:model-request-cancel', operationId) as Promise<void>,
   releaseModelSession: (sessionId: string) =>

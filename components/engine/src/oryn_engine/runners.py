@@ -1177,12 +1177,16 @@ class RunnerRegistry:
                     "JOB_INPUT_INVALID", "Authorized audio exceeds task bounds."
                 )
         with tempfile.TemporaryDirectory(prefix="oryn-task-output-") as temporary:
+            music_output = (
+                handle.pack.pack_id == "oryn.mlx-audio" and handle.task == "text-to-audio"
+            )
             audio_output = (
                 handle.pack.pack_id == "oryn.onnx-runtime"
                 and handle.task == "audio-to-audio"
                 or handle.task == "text-to-speech"
                 or handle.task == "audio-to-audio"
                 and value.get("operation") in {"decode", "enhance", "separate"}
+                or music_output
             )
             structured_file = handle.task == "visual-document-retrieval"
             output_path = (
@@ -1229,7 +1233,9 @@ class RunnerRegistry:
                             for artifact in artifacts
                         ],
                     }
-                if handle.task == "audio-to-audio" and value.get("operation") == "decode":
+                if music_output:
+                    _validate_mlx_audio_music(output_path, result, value["durationSeconds"])
+                elif handle.task == "audio-to-audio" and value.get("operation") == "decode":
                     _validate_codec_audio(output_path, result, value, handle.backend)
                 elif (
                     handle.task == "audio-to-audio"
@@ -3521,6 +3527,53 @@ def _validate_mlx_audio_speech(path: Path, result: dict[str, Any], backend: str)
                 raise ValueError("Speech waveform differs from metadata")
     except (ValueError, TypeError, KeyError, OSError, EOFError, wave.Error) as exc:
         raise JobExecutionError("PACK_OUTPUT_INVALID", "Speech output is invalid.") from exc
+
+
+def _validate_mlx_audio_music(path: Path, result: dict[str, Any], duration_limit: float) -> None:
+    from oryn_engine.runtime_packs.mlx_audio_worker import MUSIC_CHANNELS, MUSIC_SAMPLE_RATE
+
+    frames = result.get("frames")
+    try:
+        if (
+            set(result)
+            != {
+                "relativeOutput",
+                "mediaType",
+                "sampleRate",
+                "channels",
+                "frames",
+                "durationSeconds",
+                "backend",
+            }
+            or result["relativeOutput"] != "result.wav"
+            or result["mediaType"] != "audio/wav"
+            or result["backend"] != "mlx"
+            or result["sampleRate"] != MUSIC_SAMPLE_RATE
+            or result["channels"] != MUSIC_CHANNELS
+            or type(frames) is not int
+            or not 1 <= frames <= math.ceil(duration_limit * MUSIC_SAMPLE_RATE)
+            or type(result["durationSeconds"]) not in {int, float}
+            or not math.isfinite(result["durationSeconds"])
+            or abs(result["durationSeconds"] - frames / MUSIC_SAMPLE_RATE) > 1e-9
+            or path.is_symlink()
+            or not path.is_file()
+            or path.stat().st_size != 44 + 2 * MUSIC_CHANNELS * frames
+        ):
+            raise ValueError("Invalid MLX-Audio music metadata")
+        with wave.open(str(path), "rb") as audio:
+            if (
+                audio.getcomptype() != "NONE"
+                or audio.getsampwidth() != 2
+                or audio.getframerate() != MUSIC_SAMPLE_RATE
+                or audio.getnchannels() != MUSIC_CHANNELS
+                or audio.getnframes() != frames
+            ):
+                raise ValueError("Music waveform differs from metadata")
+            audio.setpos(frames - 1)
+            if len(audio.readframes(1)) != 2 * MUSIC_CHANNELS:
+                raise ValueError("Music waveform ended early")
+    except (ValueError, TypeError, KeyError, OSError, EOFError, wave.Error) as exc:
+        raise JobExecutionError("PACK_OUTPUT_INVALID", "Music output is invalid.") from exc
 
 
 def _validate_synthesized_audio(path: Path, result: dict[str, Any], backend: str) -> None:

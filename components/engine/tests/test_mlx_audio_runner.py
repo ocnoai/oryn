@@ -54,9 +54,11 @@ def record(tmp_path, task="text-to-speech", *, candidate=True):
         "runtimePack": {
             "packId": "oryn.mlx-audio",
             "runnerId": "mlx-audio.shared-tasks",
-            "taskContract": "speech-synthesis-v1"
-            if task == "text-to-speech"
-            else "transcription-v1",
+            "taskContract": {
+                "text-to-speech": "speech-synthesis-v1",
+                "automatic-speech-recognition": "transcription-v1",
+                "text-to-audio": "text-to-music-v1",
+            }[task],
         },
         "technicalCapabilities": {"task": task},
     }
@@ -120,17 +122,21 @@ class AudioProcess:
             result = {"text": "A local transcription.", "language": "en"}
         else:
             output = Path(payload["outputPath"])
+            music = payload["task"] == "text-to-audio"
+            sample_rate = 48000 if music else 44100
+            channels = 2 if music else 1
+            frames = sample_rate // 10
             with wave.open(str(output), "wb") as audio:
-                audio.setnchannels(1)
+                audio.setnchannels(channels)
                 audio.setsampwidth(2)
-                audio.setframerate(44100)
-                audio.writeframes(bytes(4410 * 2))
+                audio.setframerate(sample_rate)
+                audio.writeframes(bytes(frames * channels * 2))
             result = {
                 "relativeOutput": "result.wav",
                 "mediaType": "audio/wav",
-                "sampleRate": 44100,
-                "channels": 1,
-                "frames": 4410,
+                "sampleRate": sample_rate,
+                "channels": channels,
+                "frames": frames,
                 "durationSeconds": 0.1,
                 "backend": "mlx",
             }
@@ -212,18 +218,23 @@ def test_forged_waveform_metadata_never_publishes_an_artifact(tmp_path, monkeypa
     assert not list(runners.outputs.instance_root.rglob("output_*"))
 
 
+@pytest.mark.parametrize(
+    ("task", "value"),
+    [
+        ("text-to-speech", {"text": "Hello."}),
+        ("text-to-audio", {"prompt": "Quiet jazz"}),
+    ],
+)
 def test_cancellation_after_worker_result_prevents_publication_and_cleans_temporary_data(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, task, value
 ):
     runners = registry(tmp_path, monkeypatch)
-    model_record = record(tmp_path)
+    model_record = record(tmp_path, task)
     process = AudioProcess(cancel=True)
     runners._pack_process = process
     handle = runners.load(model_record)
     with pytest.raises(JobExecutionError) as error:
-        runners.execute(
-            job(model_record, {"text": "Hello."}), handle, threading.Event(), lambda *_: None
-        )
+        runners.execute(job(model_record, value), handle, threading.Event(), lambda *_: None)
     assert error.value.code == "JOB_CANCELLED"
     assert not list(runners.outputs.instance_root.rglob("output_*"))
     assert not Path(process.calls[0]["outputPath"]).exists()
@@ -249,6 +260,41 @@ def test_transcription_uses_authorized_audio_and_standard_structured_result(tmp_
     }
     assert process.calls[0]["inputPath"] == binding["internalPath"]
     assert process.calls[0]["input"]["timestamps"] is False
+
+
+@pytest.mark.parametrize("damage", [None, {"channels": 1}, {"relativeOutput": "elsewhere.wav"}])
+def test_music_uses_private_stereo_artifact_flow(tmp_path, monkeypatch, damage):
+    runners = registry(tmp_path, monkeypatch)
+    model_record = record(tmp_path, "text-to-audio")
+    handle = runners.load(model_record)
+    process = AudioProcess(damage=damage)
+    runners._pack_process = process
+    value = {
+        "prompt": "Quiet jazz",
+        "lyrics": "Rain on the rooftops",
+        "durationSeconds": 12,
+        "seed": 7,
+    }
+    request = job(model_record, value)
+    cancellation = threading.Event()
+    if damage:
+        with pytest.raises(JobExecutionError) as error:
+            runners.execute(request, handle, cancellation, lambda *_: None)
+        assert error.value.code == "PACK_OUTPUT_INVALID"
+        assert not list(runners.outputs.instance_root.rglob("output_*"))
+    else:
+        result = runners.execute(request, handle, cancellation, lambda *_: None)
+        assert result["kind"] == "artifact"
+        assert result["artifact"]["mimeType"] == "audio/wav"
+        with wave.open(result["artifact"]["internalPath"], "rb") as audio:
+            assert (audio.getframerate(), audio.getnchannels(), audio.getnframes()) == (
+                48000,
+                2,
+                4800,
+            )
+    assert process.calls[0]["input"] == value
+    assert process.calls[0]["inputPath"] is None
+    assert not Path(process.calls[0]["outputPath"]).exists()
 
 
 def test_unbound_reference_is_rejected_before_worker_launch(tmp_path, monkeypatch):

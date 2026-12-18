@@ -10,6 +10,7 @@ apps/browser/release/
 apps/browser/release-*/
 apps/browser/build/helpers/browser_import_sandbox.node
 apps/browser/build/helpers/download_safety.node
+apps/browser/build/helpers/saved_passwords.node
 
 **/test-results/
 **/playwright-report/

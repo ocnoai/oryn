@@ -8,6 +8,7 @@ import {
   SIDEBAR_PANEL_MIN_WIDTH,
   clampSidebarPanelWidth,
 } from '../../shared/ipc';
+import { MINIMUM_PINNED_PAGE_WIDTH, resolveSidebarLayout } from '../../shared/sidebar-layout';
 
 const sidebar = readFileSync(
   join(import.meta.dirname, '../../renderer/src/BrowserSidebar.tsx'),
@@ -26,9 +27,31 @@ describe('sidebar panel resize', () => {
     expect(sidebar).toContain('role="separator"');
     expect(sidebar).toContain('onPointerDown');
     expect(sidebar).toContain('onPointerMove');
-    expect(sidebar).toContain("event.key !== 'ArrowLeft'");
+    expect(sidebar).toContain('ArrowLeft: panelWidth - 20');
     expect(sidebar).not.toContain('aria-label="Narrower sidebar panel"');
     expect(sidebar).not.toContain('aria-label="Wider sidebar panel"');
+  });
+
+  it('pins exactly at the minimum page width and falls back without changing the saved width', () => {
+    const rail = 52;
+    const requested = 390;
+    const threshold = rail + requested + MINIMUM_PINNED_PAGE_WIDTH;
+    expect(resolveSidebarLayout(threshold, rail, requested, 'pinned')).toMatchObject({
+      panelWidth: requested,
+      pageLeft: rail + requested,
+      pageWidth: MINIMUM_PINNED_PAGE_WIDTH,
+    });
+    expect(resolveSidebarLayout(threshold - 1, rail, requested, 'pinned')).toMatchObject({
+      panelWidth: requested,
+      pageLeft: rail,
+      pageWidth: threshold - 1 - rail,
+    });
+    expect(resolveSidebarLayout(720, rail, SIDEBAR_PANEL_MAX_WIDTH, 'pinned')).toEqual({
+      panelMaxWidth: 604,
+      panelWidth: 604,
+      pageLeft: rail,
+      pageWidth: 668,
+    });
   });
 
   it('composites the resize surface above untrusted sidebar content', () => {

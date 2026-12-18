@@ -23,6 +23,8 @@ import { LocalAIPermissionStore } from '../model-resolution/local-ai-permission-
 import { ModelPreferenceStore } from '../model-resolution/model-preference-store';
 import { ModelResolver } from '../model-resolution/model-resolver';
 import { PermissionPromptCoordinator } from '../model-resolution/permission-prompt-coordinator';
+import { LocalAIOperationRetry } from '../model-resolution/local-ai-operation-retry';
+import { modelIdentityKey } from '../../shared/model-identity';
 import unverifiedChatProfiles from './fixtures/unverified-chat-profiles.json';
 
 function exact(repository: string): ResolvedModelRef {
@@ -167,6 +169,80 @@ function setup(repositories = ['org/preferred'], installedRepositories = reposit
 }
 
 describe('Local AI permission and browser Model Sessions', () => {
+  it('switches an always-allowed operation through exact replacement consent and queues the next run after release', async () => {
+    const value = setup(['org/preferred', 'org/replacement'], ['org/preferred']);
+    const owner = context();
+    const request = {
+      ...modelRequest(),
+      certifiedModels: [{ provider: 'huggingface', repository: 'org/replacement' }],
+      substitution: { automatic: 'none' },
+    };
+    const promptSpy = vi.fn();
+    value.prompts.on('prompt', (prompt) => {
+      promptSpy(prompt);
+      value.prompts.respondFromTrustedUI({
+        promptId: prompt.promptId,
+        action: prompt.lockedModel ? 'allow-once' : 'always-allow',
+      });
+    });
+    const initial = await value.sessions.requestSession(request, owner);
+    expect(initial.resolution.resolvedModel.repository).toBe('org/preferred');
+    expect(promptSpy).toHaveBeenCalledOnce();
+    const operations = new LocalAIOperationRetry(() => true, () => undefined);
+    const stamp = { id: 'model_request_retry', attempt: 0 };
+    const options = operations.beginRequest(owner, request, stamp, 1);
+    const original = await value.sessions.requestSession(request, owner, {
+      operationId: 'original',
+      ...options,
+    });
+    expect(promptSpy).toHaveBeenCalledOnce();
+    const operation = operations.list(() => true)[0]!;
+    expect(operation).toMatchObject({ status: 'running', model: 'org/preferred', available: true });
+    const chooser = operations.chooser(operation.id)!;
+    expect(chooser.candidates).toHaveLength(1);
+    expect(chooser.candidates[0]).toMatchObject({ model: { repository: 'org/replacement' }, installed: false });
+    const replacementKey = modelIdentityKey(chooser.candidates[0]!.model);
+    let resume!: () => void;
+    const restart = vi.fn(() => new Promise<void>((resolve) => { resume = resolve; }));
+    const switching = operations.choose(operation.id, chooser.attempt, replacementKey, false, restart);
+    await expect(operations.choose(operation.id, chooser.attempt, replacementKey, false, restart)).resolves.toBeUndefined();
+    expect(() => operations.assertActive(original.retry!)).toThrow('OPERATION_RETRY_UNAVAILABLE');
+    resume();
+    await expect(switching).resolves.toBe('retrying');
+    expect(restart).toHaveBeenCalledExactlyOnceWith(
+      { tabId: owner.tabId, webContentsId: owner.webContentsId, documentId: owner.documentId, origin: owner.origin },
+      { id: operation.id, attempt: 0 },
+      { ...stamp, attempt: 1 },
+    );
+    const next = { ...stamp, attempt: 1 };
+    expect(() => operations.beginRequest({ ...owner, documentId: 'other' }, request, next, 1)).toThrow();
+    const replacement = await value.sessions.requestSession(request, owner, {
+      operationId: 'replacement',
+      ...operations.beginRequest(owner, request, next, 1),
+    });
+    expect(replacement.resolution.resolvedModel).toEqual(exact('org/replacement'));
+    expect(value.engine.installedRepositories).toContain('org/replacement');
+    expect(promptSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      lockedModel: true, resolvedRepository: 'org/replacement', installed: false,
+    }));
+    expect(value.preferences.getSite(owner.origin, 'chat')).toBeUndefined();
+    await value.sessions.requestSession(request, owner);
+    expect(promptSpy).toHaveBeenCalledTimes(2);
+    operations.finish(owner, next, 'failed');
+    operations.release(owner, stamp.id);
+    const afterRelease = operations.chooser(operation.id)!;
+    expect(afterRelease.available).toBe(false);
+    const originalKey = modelIdentityKey(afterRelease.candidates[0]!.model);
+    await expect(operations.choose(operation.id, afterRelease.attempt, originalKey, true, restart)).resolves.toBe('next-run');
+    const nextOwner = { ...owner, documentId: 'new-document' };
+    await value.sessions.requestSession(request, nextOwner, {
+      operationId: 'next-run',
+      ...operations.beginRequest(nextOwner, request, undefined, 1),
+    });
+    expect(value.preferences.getSite(owner.origin, 'chat')).toEqual(exact('org/preferred'));
+    expect(operations.beginRequest(nextOwner, request, undefined, 1).trustedChoice).toBeUndefined();
+  });
+
   it('prepares a changed installed runtime before attachment without reporting a download', async () => {
     const value = setup();
     value.engine.profiles['org/preferred']!.runtimePreparationRequired = true;

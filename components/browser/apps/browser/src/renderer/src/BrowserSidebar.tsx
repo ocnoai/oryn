@@ -92,13 +92,15 @@ export function BrowserSidebar(): React.JSX.Element {
             <SidebarIconButton
               key={tool.toolId}
               label={tool.name}
+              aria-haspopup="dialog"
               tooltip={sidebarToolTooltip(tool.toolId)}
-              onClick={() =>
+              onClick={(event) => {
+                event.currentTarget.focus();
                 void window.browser.updateBrowserExperience({
                   type: 'sidebar-tool-open',
                   toolId: tool.toolId,
-                })
-              }
+                });
+              }}
             >
               <Icon name={sidebarToolIcon(tool.toolId)} />
             </SidebarIconButton>
@@ -196,25 +198,45 @@ interface SidebarResizeDrag {
 
 export function BrowserSidebarResizeHandle(): React.JSX.Element {
   const [panelWidth, setPanelWidth] = useState(emptyState.experience.sidebar.panelWidth);
+  const [maxWidth, setMaxWidth] = useState(SIDEBAR_PANEL_MAX_WIDTH);
   const [dragging, setDragging] = useState(false);
   const drag = useRef<SidebarResizeDrag | null>(null);
+  const preferredWidth = useRef(emptyState.experience.sidebar.panelWidth);
 
   useEffect(() => {
-    void window.browser
-      .getState()
-      .then((state) => setPanelWidth(state.experience.sidebar.panelWidth));
-    return window.browser.onStateChanged((state) => {
-      if (!drag.current) setPanelWidth(state.experience.sidebar.panelWidth);
-    });
+    const resizeState = (state: BrowserWindowState) => {
+      const { panelWidth, panelDisplayWidth, panelMaxWidth } = state.experience.sidebar;
+      preferredWidth.current = panelWidth;
+      setMaxWidth(panelMaxWidth ?? SIDEBAR_PANEL_MAX_WIDTH);
+      if (!drag.current) setPanelWidth(panelDisplayWidth ?? panelWidth);
+    };
+    void window.browser.getState().then(resizeState);
+    return window.browser.onStateChanged(resizeState);
   }, []);
 
+  const boundWidth = (width: number) => Math.min(maxWidth, clampSidebarPanelWidth(width));
   const persistWidth = (width: number) => {
-    const bounded = clampSidebarPanelWidth(width);
+    const bounded = boundWidth(width);
     setPanelWidth(bounded);
     void window.browser.updateBrowserExperience({
       type: 'sidebar-resize',
       width: bounded,
     });
+  };
+  const finishResize = (pointerId: number, cancelled: boolean) => {
+    const current = drag.current;
+    if (!current || current.pointerId !== pointerId) return;
+    drag.current = null;
+    setDragging(false);
+    if (cancelled || current.startWidth === current.currentWidth) {
+      setPanelWidth(boundWidth(preferredWidth.current));
+      void window.browser.updateBrowserExperience({
+        type: 'sidebar-resize',
+        width: preferredWidth.current,
+      });
+    } else {
+      persistWidth(current.currentWidth);
+    }
   };
 
   return (
@@ -224,12 +246,14 @@ export function BrowserSidebarResizeHandle(): React.JSX.Element {
       aria-label="Resize sidebar panel"
       aria-orientation="vertical"
       aria-valuemin={SIDEBAR_PANEL_MIN_WIDTH}
-      aria-valuemax={SIDEBAR_PANEL_MAX_WIDTH}
+      aria-valuemax={maxWidth}
       aria-valuenow={panelWidth}
       tabIndex={0}
       title="Drag to resize sidebar panel"
       onPointerDown={(event) => {
+        if (event.button !== 0 || !event.isPrimary) return;
         event.preventDefault();
+        event.currentTarget.focus();
         event.currentTarget.setPointerCapture(event.pointerId);
         drag.current = {
           pointerId: event.pointerId,
@@ -241,10 +265,11 @@ export function BrowserSidebarResizeHandle(): React.JSX.Element {
       }}
       onPointerMove={(event) => {
         const current = drag.current;
-        if (!current || current.pointerId !== event.pointerId) return;
-        const width = clampSidebarPanelWidth(
-          current.startWidth + event.screenX - current.startScreenX,
-        );
+        if (!current || current.pointerId !== event.pointerId || !(event.buttons & 1)) return;
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+        const width = boundWidth(current.startWidth + event.screenX - current.startScreenX);
         if (width === current.currentWidth) return;
         current.currentWidth = width;
         setPanelWidth(width);
@@ -255,24 +280,19 @@ export function BrowserSidebarResizeHandle(): React.JSX.Element {
         });
       }}
       onPointerUp={(event) => {
-        const current = drag.current;
-        if (!current || current.pointerId !== event.pointerId) return;
-        event.currentTarget.releasePointerCapture(event.pointerId);
-        drag.current = null;
-        setDragging(false);
-        persistWidth(current.currentWidth);
+        finishResize(event.pointerId, false);
       }}
-      onPointerCancel={(event) => {
-        const current = drag.current;
-        if (!current || current.pointerId !== event.pointerId) return;
-        drag.current = null;
-        setDragging(false);
-        persistWidth(current.currentWidth);
-      }}
+      onPointerCancel={(event) => finishResize(event.pointerId, true)}
       onKeyDown={(event) => {
-        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        const width = {
+          ArrowLeft: panelWidth - 20,
+          ArrowRight: panelWidth + 20,
+          Home: SIDEBAR_PANEL_MIN_WIDTH,
+          End: maxWidth,
+        }[event.key];
+        if (width === undefined) return;
         event.preventDefault();
-        persistWidth(panelWidth + (event.key === 'ArrowLeft' ? -20 : 20));
+        if (boundWidth(width) !== panelWidth) persistWidth(width);
       }}
     />
   );

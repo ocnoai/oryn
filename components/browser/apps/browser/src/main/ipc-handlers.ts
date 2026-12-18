@@ -8,6 +8,8 @@ import { isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
 import { BrowserImportService } from './data/browser-import-service';
 import { requestPageClose } from './page-close';
+import { SavedLoginFill } from './saved-login-fill';
+import { createSavedLoginVault, type SavedLoginVault } from './saved-login-vault';
 import { exportCertificateChain } from './connection-security';
 import type { BrowserImportDataType, BrowserImportOwner } from './data/browser-import-types';
 import {
@@ -18,6 +20,7 @@ import {
 import type { BookmarkNode } from './data/bookmark-store';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { recoveredStores } from './data/json-file-store';
+import { clearOrdinaryRecentlyClosed } from './data/window-data';
 import {
   app,
   dialog,
@@ -29,7 +32,7 @@ import {
 
 import type { ArtifactManager } from './artifact-manager/artifact-manager';
 import { ArtifactError } from './artifact-manager/types';
-import type { BrowserCallerContextService } from './browser-caller-context';
+import type { BrowserCallerContext, BrowserCallerContextService } from './browser-caller-context';
 import type { BrowserWindowController } from './browser-window';
 import { BrowserJobError, type BrowserJobRegistry } from './jobs/browser-job-registry';
 import type { ModelManagerService } from './model-manager/model-manager-service';
@@ -46,6 +49,10 @@ import {
   type BrowserModelSessionRegistry,
 } from './model-resolution/browser-model-sessions';
 import type { PermissionPromptCoordinator } from './model-resolution/permission-prompt-coordinator';
+import {
+  LocalAIOperationRetry,
+  type OperationAttempt,
+} from './model-resolution/local-ai-operation-retry';
 import type {
   BrowserBookmarkCommand,
   BrowserChromeLayout,
@@ -89,6 +96,7 @@ export function installIpcHandlers(
     createPrivate?(url?: string): Promise<void>;
     admitsActions?(): boolean;
     transfer?(owner: BrowserWindowController, tabId: string): Promise<void>;
+    savedLoginVault?: () => SavedLoginVault;
   },
 ): () => void {
   let imports: BrowserImportService | undefined;
@@ -277,11 +285,38 @@ export function installIpcHandlers(
     {
       abort: AbortController;
       owner: { tabId: string; webContentsId: number; documentId: string };
+      retry?: OperationAttempt;
     }
   >();
+  const operations = new LocalAIOperationRetry(
+    (owner) =>
+      callerContexts.hasDocumentAuthority(owner.tabId, owner.webContentsId, owner.documentId),
+    () => forwardJobActivity(jobs.activitySnapshot()),
+  );
+  const windowForDocument = (owner: Pick<BrowserCallerContext, 'tabId' | 'webContentsId'>) =>
+    allWindows().find((candidate) =>
+      candidate.tabs
+        .getTabs()
+        .some((tab) => tab.tabId === owner.tabId && tab.webContentsId === owner.webContentsId),
+    );
+  const retryOperationsFor = (window: BrowserWindowController) =>
+    operations.list(
+      (owner, sourceWindowId) =>
+        (windowForDocument(owner)?.window.id ?? sourceWindowId) === window.window.id,
+    );
   const workspaceSessions = new Map<string, BrowserModelSession>();
-  const clearWorkspaceSession = (owner: { webContentsId: number; documentId: string }) => {
+  const clearWorkspaceSession = (
+    owner: Pick<BrowserCallerContext, 'tabId' | 'webContentsId' | 'documentId'>,
+  ) => {
     workspaceSessions.delete(`${owner.webContentsId}:${owner.documentId}`);
+    operations.release(owner);
+    for (const pending of pendingModelRequests.values()) {
+      if (
+        pending.owner.documentId === owner.documentId &&
+        pending.owner.webContentsId === owner.webContentsId
+      )
+        pending.abort.abort();
+    }
   };
   callerContexts.on('document-invalidated', clearWorkspaceSession);
   const ensureTrustedUI = (event: IpcMainInvokeEvent) => {
@@ -292,6 +327,99 @@ export function installIpcHandlers(
       throw new Error('TRUSTED_BROWSER_UI_REQUIRED');
     }
   };
+
+  let vault: ReturnType<typeof createSavedLoginVault> | undefined;
+  const savedLoginVault = () =>
+    windows?.savedLoginVault?.() ??
+    (vault ??= createSavedLoginVault({
+      profilePath: app.getPath('userData'),
+      appPath: app.getAppPath(),
+      resourcesPath: process.resourcesPath,
+      flavor: app.isPackaged ? readBrowserBuildFlavor(app.getAppPath()) : 'source',
+    }));
+  let loginFill: SavedLoginFill | undefined;
+  const savedLoginFill = () => (loginFill ??= new SavedLoginFill(savedLoginVault()));
+  const savedLoginOwner = (event: IpcMainInvokeEvent) => {
+    ensureTrustedUI(event);
+    const owner = selected();
+    if (owner.isPrivate || event.sender !== owner.trustedWebContents)
+      throw new Error('SAVED_LOGINS_UNAVAILABLE');
+    return owner;
+  };
+  const savedLoginTarget = (owner: BrowserWindowController) =>
+    windows?.admitsActions?.() === false ? undefined : owner.savedLoginTarget();
+  const publishSavedLoginChange = () => {
+    for (const owner of allWindows()) {
+      if (!owner.isPrivate && !owner.trustedWebContents.isDestroyed())
+        owner.trustedWebContents.send(IPC.browserDataChanged);
+    }
+  };
+  handle(IPC.browserSavedLoginList, (event) => {
+    savedLoginOwner(event);
+    return savedLoginVault().list();
+  });
+  handle(IPC.browserSavedLoginSave, async (event, input: unknown) => {
+    savedLoginOwner(event);
+    await savedLoginVault().save(input);
+    publishSavedLoginChange();
+  });
+  handle(IPC.savedLoginRespondToSaveOffer, async (event, id: unknown, decision: unknown) => {
+    const owner = savedLoginOwner(event);
+    if (await owner.respondToSavedLoginSaveOffer(id, decision)) publishSavedLoginChange();
+  });
+  handle(IPC.browserSavedLoginRemove, async (event, id: unknown) => {
+    savedLoginOwner(event);
+    await savedLoginVault().remove(id);
+    publishSavedLoginChange();
+  });
+  handle(IPC.browserSavedLoginFillOptions, (event) => {
+    const owner = savedLoginOwner(event);
+    return savedLoginFill().offer(owner, () => savedLoginTarget(owner));
+  });
+  handle(IPC.browserSavedLoginFill, (event, requestId: unknown, id: unknown) => {
+    const owner = savedLoginOwner(event);
+    const contents = owner.activeWebsiteWebContents;
+    const invoker = event.sender;
+    return savedLoginFill().fill(
+      owner,
+      () => savedLoginTarget(owner),
+      requestId,
+      id,
+      (changed, cancel) => {
+        const navigating = (
+          _event: Electron.Event,
+          _url: string,
+          _same: boolean,
+          main: boolean,
+        ) => {
+          if (main) cancel();
+        };
+        const focus = (_event: Electron.Event, window: Electron.BrowserWindow) => {
+          if (window !== owner.window) cancel();
+        };
+        contents.on('did-start-navigation', navigating);
+        contents.on('render-process-gone', cancel);
+        contents.on('destroyed', cancel);
+        contents.on('devtools-opened', cancel);
+        invoker.on('did-start-navigation', cancel);
+        invoker.on('destroyed', cancel);
+        owner.tabs.on('state-changed', changed);
+        owner.window.on('closed', cancel);
+        app.on('browser-window-focus', focus);
+        return () => {
+          contents.removeListener('did-start-navigation', navigating);
+          contents.removeListener('render-process-gone', cancel);
+          contents.removeListener('destroyed', cancel);
+          contents.removeListener('devtools-opened', cancel);
+          invoker.removeListener('did-start-navigation', cancel);
+          invoker.removeListener('destroyed', cancel);
+          owner.tabs.removeListener('state-changed', changed);
+          owner.window.removeListener('closed', cancel);
+          app.removeListener('browser-window-focus', focus);
+        };
+      },
+    );
+  });
 
   const siteContext = () => {
     const origin = controller.currentOrigin();
@@ -533,7 +661,21 @@ export function installIpcHandlers(
     )
       throw new Error('PRIVATE_FEATURE_UNAVAILABLE');
     if (command.type === 'tab-new-window') {
-      await windows?.transfer?.(selected(), command.tabId);
+      const owner = selected();
+      if (command.dropPoint !== undefined) {
+        if (!Number.isFinite(command.dropPoint?.x) || !Number.isFinite(command.dropPoint?.y))
+          throw new Error('INVALID_TAB_DROP_POINT');
+        const { x, y } = command.dropPoint;
+        const bounds = owner.window.getBounds();
+        if (
+          x >= bounds.x &&
+          x < bounds.x + bounds.width &&
+          y >= bounds.y &&
+          y < bounds.y + bounds.height
+        )
+          return;
+      }
+      await windows?.transfer?.(owner, command.tabId);
       return;
     }
     if (command.type === 'workspace-delete') {
@@ -605,13 +747,9 @@ export function installIpcHandlers(
       case 'reorder':
         browserData.bookmarks.reorder(command.bookmarkId, command.order);
         break;
-      case 'save-all-tabs': {
-        const folder = browserData.bookmarks.createFolder(command.title ?? 'Saved tabs');
-        for (const tab of controller.getState().tabs) {
-          browserData.bookmarks.createBookmark(tab.title || tab.url, tab.url, folder.bookmarkId);
-        }
+      case 'save-all-tabs':
+        browserData.bookmarks.bookmarkTabs(controller.tabs.getTabs(), command.title ?? undefined);
         break;
-      }
     }
   });
   handle(IPC.browserNewTab, (event, value: unknown) => {
@@ -635,9 +773,16 @@ export function installIpcHandlers(
     }
     return controller.closeTab(tabId);
   });
-  handle(IPC.browserReopenClosedTab, (event) => {
+  handle(IPC.browserReopenClosedTab, (event, closureId: unknown) => {
     ensureTrustedUI(event);
-    return controller.reopenRecentlyClosed();
+    if (closureId !== undefined) requireIdentifier(closureId, 'closure');
+    return controller.reopenRecentlyClosed(closureId);
+  });
+  handle(IPC.browserCloseTabSearch, (event, restoreFocus: unknown) => {
+    ensureTrustedUI(event);
+    if (event.sender !== controller.trustedWebContents) throw new Error('UNTRUSTED_UI');
+    if (typeof restoreFocus !== 'boolean') throw new Error('INVALID_FOCUS_RESTORE');
+    controller.closeTabSearch(restoreFocus);
   });
   handle(IPC.browserNavigate, (event, value: unknown) => {
     ensureTrustedUI(event);
@@ -654,9 +799,12 @@ export function installIpcHandlers(
     ensureTrustedUI(event);
     controller.forward();
   });
-  handle(IPC.browserReload, (event) => {
+  handle(IPC.browserReload, (event, mode: unknown = 'normal') => {
     ensureTrustedUI(event);
-    controller.reload();
+    if (mode !== 'normal' && mode !== 'hard' && mode !== 'empty-cache') {
+      throw new Error('INVALID_RELOAD_MODE');
+    }
+    return controller.reload(mode);
   });
   handle(IPC.browserStop, (event) => {
     ensureTrustedUI(event);
@@ -1170,10 +1318,18 @@ export function installIpcHandlers(
   });
   handle(IPC.browserHistoryClear, (event, range: unknown = 'all') => {
     ensureTrustedUI(event);
-    if (!['hour', 'day', 'all'].includes(String(range))) throw new Error('INVALID_HISTORY_RANGE');
-    browserData.history.clear(
-      range === 'hour' ? Date.now() - 3600000 : range === 'day' ? Date.now() - 86400000 : 0,
-    );
+    if (range !== 'hour' && range !== 'day' && range !== 'all')
+      throw new Error('INVALID_HISTORY_RANGE');
+    const since =
+      range === 'hour' ? Date.now() - 3600000 : range === 'day' ? Date.now() - 86400000 : undefined;
+    browserData.history.clear(since);
+    if (controller.isPrivate) {
+      browserData.sessions.clearRecentlyClosed(since);
+      controller.refreshBrowsingHistory();
+    } else {
+      clearOrdinaryRecentlyClosed(initialData, since);
+      for (const owner of allWindows()) if (!owner.isPrivate) owner.refreshBrowsingHistory();
+    }
   });
   const pendingImports = new Map<
     number,
@@ -1333,6 +1489,11 @@ export function installIpcHandlers(
     }
     controller.dismissPanelAndClickPage(x, y, button);
   });
+  handle(IPC.browserFocusSidebar, (event) => {
+    ensureTrustedUI(event);
+    if (event.sender !== controller.trustedWebContents) throw new Error('UNTRUSTED_UI');
+    if (controller.sidebarView.getVisible()) controller.sidebarView.webContents.focus();
+  });
   handle(IPC.browserSetChromeLayout, (event, value: unknown) => {
     ensureTrustedUI(event);
     if (!isBrowserChromeLayout(value)) {
@@ -1361,6 +1522,7 @@ export function installIpcHandlers(
         ...(capabilities.taskContracts ? { taskContracts: capabilities.taskContracts } : {}),
         features: {
           modelSelection: capabilities.features.modelInspection === true,
+          operationRetry: true,
           taskProfiles: capabilities.features.taskProfiles === true,
           modelRequests: capabilities.features.modelInspection,
           modelSubstitution: Boolean(modelResolver && modelSessions),
@@ -1384,68 +1546,80 @@ export function installIpcHandlers(
       return unavailableCapabilities(engine.state);
     }
   });
-  handle(IPC.localAIModelRequest, async (event, operationId: unknown, request: unknown) => {
-    let trustedOperationId: string | undefined;
-    let trustedOrigin: string | undefined;
-    try {
-      const owner = callerContexts.derive(event, controller.activeWebsiteWebContents);
-      requireModelOperationId(operationId);
-      trustedOperationId = operationId;
-      trustedOrigin = owner.origin;
-      const key = `${owner.webContentsId}:${operationId}`;
-      if (pendingModelRequests.has(key)) throw new Error('MODEL_REQUEST_DUPLICATE');
-      const abort = new AbortController();
-      pendingModelRequests.set(key, { abort, owner });
+  handle(
+    IPC.localAIModelRequest,
+    async (event, operationId: unknown, request: unknown, stamp?: unknown) => {
+      let trustedOperationId: string | undefined;
+      let trustedOrigin: string | undefined;
       try {
-        const session = await modelSessions.requestSession(request, owner, {
-          operationId,
-          signal: abort.signal,
-          onProgress: (progress) => {
-            if (!controller.window.isDestroyed()) {
-              controller.publishModelOperation({
-                operationId,
-                origin: owner.origin,
-                stage: progress.stage,
-                ...('model' in progress
-                  ? {
-                      repository: progress.model.repository,
-                      revision: progress.model.revision,
-                    }
-                  : {}),
-                ...('downloadedBytes' in progress
-                  ? {
-                      downloadedBytes: progress.downloadedBytes,
-                      totalBytes: progress.totalBytes,
-                    }
-                  : {}),
-                ...('progress' in progress ? { progress: progress.progress } : {}),
-              });
-            }
-            if (!event.sender.isDestroyed()) {
-              event.sender.send(IPC.localAIModelRequestProgress, {
-                operationId,
-                progress: publicProgress(progress),
-              });
-            }
-          },
-        });
-        return { ok: true as const, value: publicSession(session) };
-      } finally {
-        pendingModelRequests.delete(key);
+        const owner = callerContexts.derive(event, controller.activeWebsiteWebContents);
+        requireModelOperationId(operationId);
+        trustedOperationId = operationId;
+        trustedOrigin = owner.origin;
+        const key = `${owner.webContentsId}:${operationId}`;
+        if (pendingModelRequests.has(key)) throw new Error('MODEL_REQUEST_DUPLICATE');
+        const retryOptions = operations.beginRequest(owner, request, stamp, controller.window.id);
+        const abort = new AbortController();
+        pendingModelRequests.set(key, { abort, owner, retry: retryOptions.retry });
+        try {
+          const session = await modelSessions.requestSession(request, owner, {
+            ...retryOptions,
+            operationId,
+            signal: abort.signal,
+            onProgress: (progress) => {
+              if (!controller.window.isDestroyed()) {
+                controller.publishModelOperation({
+                  operationId,
+                  origin: owner.origin,
+                  stage: progress.stage,
+                  ...('model' in progress
+                    ? {
+                        repository: progress.model.repository,
+                        revision: progress.model.revision,
+                      }
+                    : {}),
+                  ...('downloadedBytes' in progress
+                    ? {
+                        downloadedBytes: progress.downloadedBytes,
+                        totalBytes: progress.totalBytes,
+                      }
+                    : {}),
+                  ...('progress' in progress ? { progress: progress.progress } : {}),
+                });
+              }
+              if (!event.sender.isDestroyed()) {
+                event.sender.send(IPC.localAIModelRequestProgress, {
+                  operationId,
+                  progress: publicProgress(progress),
+                });
+              }
+            },
+          });
+          return { ok: true as const, value: publicSession(session) };
+        } finally {
+          pendingModelRequests.delete(key);
+        }
+      } catch (error) {
+        const publicError = websiteError(error);
+        if (trustedOperationId && trustedOrigin && !controller.window.isDestroyed()) {
+          controller.publishModelOperation({
+            operationId: trustedOperationId,
+            origin: trustedOrigin,
+            stage: publicError.code === 'REQUEST_ABORTED' ? 'cancelled' : 'failed',
+            errorCode: publicError.code,
+            ...trustedResourceErrorDetails(error),
+          });
+        }
+        return { ok: false as const, error: publicError };
       }
-    } catch (error) {
-      const publicError = websiteError(error);
-      if (trustedOperationId && trustedOrigin && !controller.window.isDestroyed()) {
-        controller.publishModelOperation({
-          operationId: trustedOperationId,
-          origin: trustedOrigin,
-          stage: publicError.code === 'REQUEST_ABORTED' ? 'cancelled' : 'failed',
-          errorCode: publicError.code,
-          ...trustedResourceErrorDetails(error),
-        });
-      }
-      return { ok: false as const, error: publicError };
-    }
+    },
+  );
+  handle(IPC.localAIOperationFinish, (event, stamp: unknown, status: unknown) => {
+    operations.finish(callerContexts.deriveManaged(event), stamp, status);
+  });
+  handle(IPC.localAIOperationRelease, (event, id: unknown) => {
+    requireModelOperationId(id);
+    operations.release(callerContexts.deriveManaged(event), id);
   });
   handle(IPC.localAIModelRequestCancel, (event, operationId: unknown) => {
     const owner = callerContexts.derive(event, controller.activeWebsiteWebContents);
@@ -1566,7 +1740,7 @@ export function installIpcHandlers(
     try {
       const owner = callerContexts.deriveManaged(event);
       orynSettings.assertBackgroundAllowed(owner.tabId === controller.activeTabId);
-      return { ok: true as const, value: await jobs.invoke(owner, request) };
+      return { ok: true as const, value: await jobs.invoke(owner, request, operations) };
     } catch (error) {
       return { ok: false as const, error: websiteError(error) };
     }
@@ -1607,16 +1781,67 @@ export function installIpcHandlers(
   jobs.on('website-event', forwardJobEvent);
   handle(IPC.localAIJobActivityGet, (event) => {
     ensureTrustedUI(event);
-    return jobs.activitySnapshot();
+    return withOperations(selected(), jobs.activitySnapshot());
   });
+  const withOperations = <T>(owner: BrowserWindowController, activity: T) => {
+    const retryOperations = retryOperationsFor(owner);
+    return retryOperations.length ? { ...activity, operations: retryOperations } : activity;
+  };
   const forwardJobActivity = (activity: { running: number; queued: number }) => {
     for (const owner of allWindows())
       if (!owner.isPrivate && !owner.window.isDestroyed()) {
-        owner.trustedWebContents.send(IPC.localAIJobActivityChanged, activity);
-        owner.sendToPassiveOverlay(IPC.localAIJobActivityChanged, activity);
+        const snapshot = withOperations(owner, activity);
+        owner.trustedWebContents.send(IPC.localAIJobActivityChanged, snapshot);
+        owner.sendToPassiveOverlay(IPC.localAIJobActivityChanged, snapshot);
       }
   };
   jobs.on('activity-changed', forwardJobActivity);
+  handle(IPC.localAIOperationChooserOpen, (event, id: unknown) => {
+    ensureTrustedUI(event);
+    if (
+      typeof id !== 'string' ||
+      !retryOperationsFor(selected()).some((operation) => operation.id === id)
+    )
+      return;
+    const chooser = operations.chooser(id);
+    if (chooser) {
+      controller.trustedWebContents.send(IPC.localAIOperationChooserChanged, chooser);
+      controller.trustedWebContents.focus();
+    }
+  });
+  handle(
+    IPC.localAIOperationChoice,
+    async (event, id: unknown, attempt: unknown, modelKey: unknown, remember: unknown) => {
+      ensureTrustedUI(event);
+      if (
+        event.sender !== controller.trustedWebContents ||
+        typeof id !== 'string' ||
+        typeof attempt !== 'number' ||
+        typeof modelKey !== 'string' ||
+        modelKey.length > 3000 ||
+        typeof remember !== 'boolean' ||
+        !retryOperationsFor(selected()).some((operation) => operation.id === id)
+      )
+        return;
+      return operations.choose(id, attempt, modelKey, remember, async (owner, previous, next) => {
+        for (const pending of pendingModelRequests.values()) {
+          if (pending.retry?.id === previous.id && pending.retry.attempt === previous.attempt)
+            pending.abort.abort();
+        }
+        await jobs.cancelOperation(previous);
+        if (
+          !callerContexts.hasDocumentAuthority(owner.tabId, owner.webContentsId, owner.documentId)
+        )
+          throw new Error('OPERATION_RETRY_UNAVAILABLE');
+        const destination = windowForDocument(owner);
+        const target = webContents.fromId(owner.webContentsId);
+        if (!destination || !target || target.isDestroyed())
+          throw new Error('OPERATION_RETRY_UNAVAILABLE');
+        destination.activateTab(owner.tabId);
+        target.send(IPC.localAIOperationRetry, next);
+      });
+    },
+  );
   handle(IPC.localAIJobCancelTrusted, async (event, jobId: unknown) => {
     ensureTrustedUI(event);
     if (typeof jobId !== 'string') throw new Error('INVALID_JOB_ID');

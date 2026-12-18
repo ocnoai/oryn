@@ -28,8 +28,12 @@ def main():
         HF_HUB_OFFLINE="1",
         TRANSFORMERS_OFFLINE="1",
     )
-    site.addsitedir(str(engine / "runtime-foundations/oryn.runtime.mlx/site-packages"))
-    site.addsitedir(str(engine / "runtime-packs/oryn.mflux-mlx/site-packages"))
+    foundation = str(engine / "runtime-foundations/oryn.runtime.mlx/site-packages")
+    adapter = str(engine / "runtime-packs/oryn.mflux-mlx/site-packages")
+    # Match the worker's dependency order when the adapter has private versions.
+    sys.path[:0] = [foundation, adapter]
+    site.addsitedir(foundation)
+    site.addsitedir(adapter)
     import mlx.core as mx
     import mlx.nn as nn
     from mflux.models.common.weights.loading.loaded_weights import LoadedWeights, MetaData

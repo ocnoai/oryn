@@ -24,6 +24,7 @@ import {
   usageDescriptions,
 } from './macos-security-policy.mjs';
 import { signingOptions } from './sign-macos.mjs';
+import { savedPasswordsEntitlements } from './saved-passwords-provisioning.mjs';
 
 function wire(variant = 'release') {
   return Object.fromEntries(
@@ -85,6 +86,7 @@ test('local packaging cannot import signing credentials or use an ambient identi
       CSC_KEY_PASSWORD: 'password-fixture',
       APPLE_KEYCHAIN_PROFILE: 'profile-fixture',
       ORYN_APPLE_TEAM_ID: 'team-fixture',
+      ORYN_APPLE_SAVED_PASSWORDS_PROVISIONING_PROFILE: '/unsafe/profile-fixture',
       ORYN_MAC_SIGNING_MODE: 'release',
     },
     'inspect-test',
@@ -139,6 +141,41 @@ test('device entitlements are exact-main-only and never inherited by Engine or h
       ),
     /Unexpected entitlements/u,
   );
+});
+
+test('provisioned Saved Passwords grants only the exact main app identity', (t) => {
+  const savedPasswordsTeam = 'A1B2C3D4E5';
+  const grants = savedPasswordsEntitlements(savedPasswordsTeam);
+  for (const path of ['', mainExecutable]) {
+    const normal = Object.fromEntries(expectedEntitlements(path).map((key) => [key, true]));
+    assertEntitlements(path, { ...normal, ...grants }, { savedPasswordsTeam });
+    assert.throws(
+      () => assertEntitlements(path, { ...normal, ...grants }),
+      /Unexpected entitlements/u,
+    );
+    assert.throws(
+      () =>
+        assertEntitlements(path, { ...normal, ...grants }, { savedPasswordsTeam: 'E5D4C3B2A1' }),
+      /Unexpected entitlements/u,
+    );
+  }
+  const { app, paths } = fixture(t);
+  const mainEntitlements = '/test/provisioned-main-entitlements.plist';
+  const options = signingOptions({ app }, { mainEntitlements });
+  assert.equal(options.optionsForFile(app).entitlements, mainEntitlements);
+  assert.equal(options.optionsForFile(join(app, mainExecutable)).entitlements, mainEntitlements);
+  for (const path of paths.slice(1)) {
+    const normal = Object.fromEntries(expectedEntitlements(path).map((key) => [key, true]));
+    assertEntitlements(path, normal, { savedPasswordsTeam });
+    assert.throws(
+      () => assertEntitlements(path, { ...normal, ...grants }, { savedPasswordsTeam }),
+      /Unexpected entitlements/u,
+    );
+    assert.equal(
+      options.optionsForFile(join(app, path)).entitlements,
+      entitlementFile(app, join(app, path)),
+    );
+  }
 });
 
 test('Mach-O executable detection distinguishes process code from libraries', (t) => {

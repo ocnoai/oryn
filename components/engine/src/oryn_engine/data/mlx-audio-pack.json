@@ -3,19 +3,20 @@
     "kind": "runtime-pack",
     "schemaVersion": 1,
     "packId": "oryn.mlx-audio",
-    "version": "0.2.0",
+    "version": "0.4.0",
     "publisher": "oryn.first-party",
     "abi": "1",
     "runtime": {
       "kind": "python",
       "entrypoint": "oryn_engine.runtime_packs.mlx_audio_worker"
     },
-    "dependencyClosure": "mlx-audio0.6.8-lm0.32.2-shared-mlx0.32.5-tf5.24.1-py312",
+    "dependencyClosure": "mlx-audio0.6.12-lm0.32.2-shared-mlx0.32.5-tf5.27.1-py312",
     "runners": [
       {
         "runnerId": "mlx-audio.shared-tasks",
         "taskContracts": [
           "speech-synthesis-v1",
+          "text-to-music-v1",
           "transcription-v1"
         ],
         "backends": [
@@ -36,7 +37,7 @@
   "integrity": {
     "algorithm": "rsa-sha256",
     "keyId": "oryn-sprint47-development-2026",
-    "digest": "1e0be04f63e6186857cab8d761d43acce6205f5ab37d1b55319bd804013811a2",
-    "signature": "JKyunvcCzNOPyURMHacJGHoW71RN9E43+xt/1jH/6qy9do0WfUKCiMu3E+0tm0YlVPU7r9T4Qp37JCUKyeZSFXh+kUEeevjX5hx/OlEtLKlub7MGQfG000LGGVgnkY+2ksH30apFDkW1lxbPSgNzXUVQuOC+cjKrTSkvCpGkaRugSrD2/gNjHKyYBBNv7X/QxgKPz6hGUfPFUnA2bSVo5nF4BZuxoVPck+kiJ5B2jcoyXuduDShKXW7bJqg4kqveA/S4WRmmLXMmmbm89qvx6P+RvDwGcQi7mLOIyNVDTWonLUhCBeDHJKVQ8+N2w6ChDk7BFENJfHPWvSR65KjcnVIZZBBkL5B9J0y/guCNKl4qPQI4sABlEbdiSAql8WwLfZEPX5s8g8d8zHE6HeazV5aCLuH8DcAX4dvWZ7YY5cBg8gli0jDUAapP/PjxNzLTr4nHjbsGygZc2d5HE8uYSWEj/CrzZ/ZsUnLj8nKKvkkWxoGRIMN7Zq/QmrFd0lnt"
+    "digest": "f75c21232357509030ab879bf6115cc28d3ce81ddc57555f73c4f9b12b619ca9",
+    "signature": "DwmTgLTmJZkL1jDRj1SpGcSsJl7DxnKKiM5dvrFU2op6cuJ6SiaiAxQiEHKydBPe+eZ1BG0v3KGOwUdqYjHQfYsE1+6ph79Abk+80gCviqqtKX9hpnDvzuVHaXmD/NIMbf3cFH0PncLpZ+CXZ1b45V76h/lJ14boToUprqwyDOjs4BEacCj77oSrXj4N42AY7tRSDcgzGsAY7+z1qaaXMq/DlFGBPz98kbawivKrhJqm0cl7txQSPelmro+KNjVoRX1zAJl3SXd8GKATYg3Ls9QrCPG/cTmzKUyuQpOe74difojsp9Wpr0qZNWFaB3fEA74Xrg25X9IRYj+6zZqAYJvtlSQQhfg2Jyfrl8kpVn3fwqTgqi73SUSitQOMS47bABo41gFShMAlHwZntlmLPf6q+wZ40OodsMYMa3TH5J6chpTNhWpFFzQ3JfHuMEPOy8fk8AbevG6E9nNwENBlvmEadm4YS8sCyWnSGRcBOKRIcuX4eelX2BvfiY8zt+XV"
   }
 }

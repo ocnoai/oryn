@@ -26,7 +26,7 @@ describe('trusted UI component library', () => {
     expect(markup).toContain('aria-hidden="true"');
   });
 
-  it('renders a consistent accessible sheet shell', () => {
+  it('identifies utility sheets as non-modal dialogs', () => {
     const markup = renderToStaticMarkup(
       <Sheet title="Local AI" icon="sparkles" close={() => undefined}>
         <p>Content</p>
@@ -35,7 +35,7 @@ describe('trusted UI component library', () => {
 
     expect(markup).toContain('ui-sheet-layer');
     expect(markup).toContain('role="dialog"');
-    expect(markup).toContain('aria-modal="true"');
+    expect(markup).not.toContain('aria-modal');
     expect(markup).toContain('aria-label="Close Local AI"');
   });
 

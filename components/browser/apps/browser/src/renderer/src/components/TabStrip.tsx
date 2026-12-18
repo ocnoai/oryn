@@ -21,7 +21,7 @@ function revealSelectedTab(viewport: HTMLDivElement) {
 export function TabStrip({
   activeTabId,
   activeCollapsedIslandId,
-  ungroupDropActive,
+  tabDragging,
   unpinnedTabCount,
   pinnedTabCount,
   islandCount,
@@ -29,7 +29,7 @@ export function TabStrip({
 }: {
   activeTabId: string;
   activeCollapsedIslandId?: string;
-  ungroupDropActive: boolean;
+  tabDragging: boolean;
   unpinnedTabCount: number;
   pinnedTabCount: number;
   islandCount: number;
@@ -118,9 +118,10 @@ export function TabStrip({
         ref={viewportRef}
         data-scroll-left={scroll.left || undefined}
         data-scroll-right={scroll.right || undefined}
+        data-tab-drag={tabDragging || undefined}
       >
         <div
-          className={`tab-strip ${ungroupDropActive ? 'ungroup-drop-active' : ''}`}
+          className="tab-strip"
           id={TAB_LIST_ID}
           ref={stripRef}
           role="tablist"

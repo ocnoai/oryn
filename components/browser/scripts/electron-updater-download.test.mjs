@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -8,6 +9,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
+import { URL } from 'node:url';
 
 const appRequire = createRequire(new URL('../apps/browser/package.json', import.meta.url));
 const updaterRequire = createRequire(appRequire.resolve('electron-updater'));

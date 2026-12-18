@@ -38,7 +38,9 @@ def payload(tmp_path, task, value, input_path=None):
         "backend": "mlx",
         "input": value,
         "inputPath": str(input_path) if input_path else None,
-        "outputPath": str(tmp_path / "result.wav") if task == "text-to-speech" else None,
+        "outputPath": str(tmp_path / "result.wav")
+        if task in {"text-to-speech", "text-to-audio"}
+        else None,
     }
 
 
@@ -88,6 +90,76 @@ def test_native_speech_chunks_keep_their_sample_rate_and_join(tmp_path):
     }
     with wave.open(str(tmp_path / "result.wav"), "rb") as audio:
         assert (audio.getframerate(), audio.getnchannels(), audio.getnframes()) == (44100, 1, 6)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"prompt": " "},
+        {"prompt": "<|im_start|>"},
+        {"prompt": "Piano", "durationSeconds": 181},
+        {"prompt": "Piano", "seed": True},
+        {"prompt": "Piano", "lyrics": "a" * 2001},
+        {"prompt": "Piano", "negative_prompt": "drums"},
+    ],
+)
+def test_music_rejects_unnegotiated_input(value):
+    with pytest.raises(ValueError, match="MODEL_INPUT_INVALID"):
+        worker.input_value("text-to-audio", value)
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_native_music_chunks_are_contiguous_stereo_and_closed(tmp_path, monkeypatch, damaged):
+    class Model:
+        closed = False
+
+        def generate(self, text, *, lyrics, duration, seed, progress_callback):
+            assert (text, lyrics, duration, seed) == ("Quiet jazz", "[Verse]\nClouds", 10, 42)
+            progress_callback("plan", 2, 10)
+            try:
+                for start in (0, 3):
+                    progress_callback("music", start + 1, 10)
+                    yield SimpleNamespace(
+                        audio=np.array([[0, 0.1], [0.2, 0], [0, -0.5]], dtype=np.float32),
+                        audio_samples={"start_sample": start + int(damaged and start > 0)},
+                        sample_rate=48000,
+                        samples=3,
+                        is_final_chunk=start == 3,
+                    )
+            finally:
+                self.closed = True
+
+    model = Model()
+    capability = {"parameters": ["text", "lyrics", "duration", "seed", "progress_callback"]}
+    monkeypatch.setattr(worker, "_local_loaders", lambda _: contextlib.nullcontext())
+    monkeypatch.setattr(worker, "_load", lambda *_: (model, capability))
+    events = []
+    monkeypatch.setattr(worker, "event", lambda name, data: events.append((name, data)))
+    request = payload(
+        tmp_path, "text-to-audio", {"prompt": "Quiet jazz", "lyrics": "[Verse]\nClouds", "seed": 42}
+    )
+    output = tmp_path / "result.wav"
+    if damaged:
+        with pytest.raises(ValueError, match="MODEL_GENERATION_FAILED"):
+            worker.generate(request)
+        assert not output.exists()
+    else:
+        assert worker.generate(request) == {
+            "relativeOutput": "result.wav",
+            "mediaType": "audio/wav",
+            "sampleRate": 48000,
+            "channels": 2,
+            "frames": 6,
+            "durationSeconds": 6 / 48000,
+            "backend": "mlx",
+        }
+        with wave.open(str(output), "rb") as audio:
+            assert (audio.getframerate(), audio.getnchannels(), audio.getnframes()) == (48000, 2, 6)
+            assert len(audio.readframes(6)) == 24
+        assert events[-1] == ("job.progress", {"stage": "writing-audio", "progress": 0.95})
+        progress = [data["progress"] for name, data in events if name == "job.progress"]
+        assert progress == sorted(progress)
+    assert model.closed
 
 
 def test_another_family_uses_builtin_default_and_reference_transcript(tmp_path):
@@ -215,11 +287,20 @@ def test_transcription_uses_library_api_without_claiming_word_timestamps(tmp_pat
         )
 
 
-def test_loader_uses_approved_family_and_local_files_only(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("task", "family", "category", "options"),
+    [
+        ("text-to-speech", "fish_drama3", "tts", {}),
+        ("text-to-audio", "ace_music", "music", {"weight_bits": 8}),
+    ],
+)
+def test_loader_uses_approved_family_and_local_files_only(
+    tmp_path, monkeypatch, task, family, category, options
+):
     from oryn_engine import mlx_audio_tasks
 
-    (tmp_path / "config.json").write_text(json.dumps({"model_type": "fish_drama3"}))
-    capability = {"family": "fish_drama3", "category": "tts", "parameters": ["text"]}
+    (tmp_path / "config.json").write_text(json.dumps({"model_type": family}))
+    capability = {"family": family, "category": category, "parameters": ["text"]}
     monkeypatch.setattr(mlx_audio_tasks, "validate_config", lambda config, task: config)
     monkeypatch.setattr(mlx_audio_tasks, "capability", lambda config, task: capability)
     monkeypatch.setattr(worker, "_preflight", lambda *_args: None)
@@ -227,21 +308,22 @@ def test_loader_uses_approved_family_and_local_files_only(tmp_path, monkeypatch)
     model = object()
     monkeypatch.setitem(
         sys.modules,
-        "mlx_audio.tts.utils",
+        f"mlx_audio.{category}.utils",
         SimpleNamespace(
             load_model=lambda *args, **kwargs: calls.append((args, kwargs)) or model,
         ),
     )
-    assert worker._load(tmp_path, "text-to-speech") == (model, capability)
+    assert worker._load(tmp_path, task) == (model, capability)
     assert calls == [
         (
             (tmp_path,),
             {
-                "model_type": "fish_drama3",
+                "model_type": family,
                 "model_name_parts": [],
                 "strict": True,
                 "trust_remote_code": False,
                 "local_files_only": True,
+                **options,
             },
         )
     ]

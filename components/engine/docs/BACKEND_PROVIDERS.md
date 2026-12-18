@@ -31,8 +31,9 @@ artifact publication, and memory admission remain in use.
 ## MFLUX integration
 
 `providers/mflux` builds the separate `oryn-mflux-provider` wheel. The runtime ships
-MFLUX 0.24.0 at commit `8a7fd0a486635f670ef90e02efe1c051ed3f133c`, with MLX 0.32.0
-in the shared foundation. Torch and Transformers are shared with the base runtime.
+MFLUX 0.24.0 at commit `8a7fd0a486635f670ef90e02efe1c051ed3f133c`, with MLX 0.32.5
+in the shared foundation. MFLUX shares PyTorch 2.15.0 with the base runtime and has its own
+compatible Transformers 5.24.1 and Hugging Face Hub 1.33.0 dependencies.
 
 The catalog builder consumes MFLUX's command capability exporter, native registry,
 constructor/generation interfaces, weight definitions, and tokenizer definitions.

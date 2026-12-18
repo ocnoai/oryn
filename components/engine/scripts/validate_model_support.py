@@ -125,6 +125,7 @@ def main():
     for index, case in enumerate(cases):
         if case["group"] not in args.groups.split(","):
             continue
+        flash_music = case.get("fixture") == "ace-music-flash"
         result = dict(case)
         model = {
             "provider": "huggingface",
@@ -302,6 +303,12 @@ def main():
                             "durationSeconds": 10,
                             "seed": 7,
                         }
+                        if flash_music and sample == 1:
+                            value.update(
+                                prompt="gentle acoustic folk song with clear English vocals",
+                                lyrics="[Verse]\nMorning light across the floor\n"
+                                "Let the breeze come through the door",
+                            )
                     elif task == "text-to-image":
                         value = {
                             "prompt": "a small blue bird, watercolor painting",
@@ -483,15 +490,31 @@ def main():
                         encoding, channels, rate, byte_rate, alignment, bits = struct.unpack_from(
                             "<HHIIHH", chunks[b"fmt "]
                         )
-                        assert encoding == 3 and bits == 32 and channels in {1, 2}
-                        assert alignment == channels * 4 and byte_rate == rate * alignment
+                        if flash_music:
+                            assert (encoding, bits, channels, rate) == (1, 16, 2, 48_000)
+                        else:
+                            assert encoding == 3 and bits == 32 and channels in {1, 2}
+                        assert alignment == channels * (bits // 8) and byte_rate == rate * alignment
                         duration = len(chunks[b"data"]) / byte_rate
-                        assert 9 <= duration <= 11
+                        if flash_music:
+                            assert 0 < duration <= value["durationSeconds"]
+                        else:
+                            assert 9 <= duration <= 11
                         import numpy as np
 
-                        samples = np.frombuffer(chunks[b"data"], dtype="<f4")
+                        samples = np.frombuffer(
+                            chunks[b"data"], dtype="<i2" if flash_music else "<f4"
+                        )
+                        if flash_music:
+                            samples = samples.astype(np.float32) / 32768
                         assert np.isfinite(samples).all() and float(np.max(np.abs(samples))) > 1e-4
                         sample_result["audioDurationSeconds"] = duration
+                        if flash_music:
+                            sample_result.update(
+                                sampleRate=rate,
+                                channels=channels,
+                                lyricsSupplied=sample == 1,
+                            )
                     elif task == "image-layers":
                         assert (
                             output["kind"] == "multi" and len(output["outputs"]) == value["layers"]
@@ -532,14 +555,19 @@ def main():
                     assert (
                         result["samples"][0]["imageSha256"] != result["samples"][1]["imageSha256"]
                     ), "Changing the source image did not affect the edit"
-                if case["task"] in {
-                    "chat",
-                    "vision",
-                    "editing",
-                    "text-to-image",
-                    "image-editing",
-                    "image-layers",
-                } | set(TASK_CONTRACTS):
+                if (
+                    case["task"]
+                    in {
+                        "chat",
+                        "vision",
+                        "editing",
+                        "text-to-image",
+                        "image-editing",
+                        "image-layers",
+                    }
+                    | set(TASK_CONTRACTS)
+                    or flash_music
+                ):
                     handle = registry.load(record)
                     cancel = threading.Event()
                     cancel.set()
@@ -558,6 +586,7 @@ def main():
                         cancelled_after_delta=cancelled_after_delta,
                         cancel=cancel,
                         task=case["task"],
+                        flash_music=flash_music,
                     ):
                         if (
                             (
@@ -572,6 +601,7 @@ def main():
                                     task
                                     in {"editing", "text-to-image", "image-editing", "image-layers"}
                                     and data.get("stage") == "denoising"
+                                    or (flash_music and data.get("stage") == "encoding-prompt")
                                 )
                             )
                         ):

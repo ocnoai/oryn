@@ -1,5 +1,5 @@
 /* global process */
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync, realpathSync, rmSync } from 'node:fs';
 import { signAsync, getCurrentFuseWire } from './macos-packaging-dependencies.mjs';
 import {
   assertNativeReleaseUnchanged,
@@ -11,12 +11,17 @@ import {
   assertFusePolicy,
   entitlementFile,
   isMachO,
+  mainExecutable,
   relativeBundlePath,
   scanBundle,
   securityVariant,
 } from './macos-security-policy.mjs';
+import {
+  prepareSavedPasswordsSigning,
+  savedPasswordsProfilePath,
+} from './saved-passwords-provisioning.mjs';
 
-export function signingOptions(options, { adHoc = false } = {}) {
+export function signingOptions(options, { adHoc = false, mainEntitlements } = {}) {
   const { root } = scanBundle(options.app);
   const priorIgnore = Array.isArray(options.ignore)
     ? options.ignore
@@ -30,10 +35,13 @@ export function signingOptions(options, { adHoc = false } = {}) {
     preEmbedProvisioningProfile: false,
     optionsForFile(path) {
       const canonical = realpathSync(path);
-      relativeBundlePath(root, canonical);
+      const relativePath = relativeBundlePath(root, canonical);
       return {
         ...options.optionsForFile?.(path),
-        entitlements: entitlementFile(root, canonical),
+        entitlements:
+          mainEntitlements && (relativePath === '' || relativePath === mainExecutable)
+            ? mainEntitlements
+            : entitlementFile(root, canonical),
         hardenedRuntime: true,
         ...(adHoc ? { timestamp: 'none' } : {}),
       };
@@ -68,21 +76,40 @@ export async function signWithSecurityPolicy(
   )
     throw new Error('A release requires the real signing identity and release fuse policy.');
   assertFusePolicy(await getCurrentFuseWire(options.app), variant);
-  const signing = signingOptions(options, { adHoc: mode === 'ad-hoc' });
-  const prepared =
-    mode === 'release'
-      ? prepareNativeRelease(signing.app, scanBundle(signing.app).nativeFiles)
-      : undefined;
-  await signAsync(signing);
-  if (prepared) {
-    const sealed = sealNativeRelease(prepared, signing);
-    // Sign only the enclosing app now. Re-signing Engine Mach-O files would
-    // invalidate the final native hashes just authorized by the binding bundle.
-    await signAsync(enclosingAppSigningOptions(signing));
-    assertNativeReleaseUnchanged(prepared, sealed);
-    verifyReleaseRuntime(signing.app);
+  const profilePath =
+    mode === 'release' && process.env.ORYN_APPLE_SAVED_PASSWORDS_PROVISIONING_PROFILE;
+  const app = realpathSync(options.app);
+  if (mode === 'ad-hoc') rmSync(savedPasswordsProfilePath(app), { force: true });
+  const vaultSigning = profilePath
+    ? prepareSavedPasswordsSigning({
+        app,
+        profilePath,
+        expectedTeamId: process.env.ORYN_APPLE_TEAM_ID,
+        baseEntitlements: entitlementFile(app, app),
+      })
+    : undefined;
+  try {
+    const signing = signingOptions(options, {
+      adHoc: mode === 'ad-hoc',
+      mainEntitlements: vaultSigning?.entitlements,
+    });
+    const prepared =
+      mode === 'release'
+        ? prepareNativeRelease(signing.app, scanBundle(signing.app).nativeFiles)
+        : undefined;
+    await signAsync(signing);
+    if (prepared) {
+      const sealed = sealNativeRelease(prepared, signing);
+      // Sign only the enclosing app now. Re-signing Engine Mach-O files would
+      // invalidate the final native hashes just authorized by the binding bundle.
+      await signAsync(enclosingAppSigningOptions(signing));
+      assertNativeReleaseUnchanged(prepared, sealed);
+      verifyReleaseRuntime(signing.app);
+    }
+    assertFusePolicy(await getCurrentFuseWire(options.app), variant);
+  } finally {
+    vaultSigning?.cleanUp();
   }
-  assertFusePolicy(await getCurrentFuseWire(options.app), variant);
 }
 
 export default async function sign(options) {

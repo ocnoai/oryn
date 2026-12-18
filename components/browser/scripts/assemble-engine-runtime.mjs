@@ -625,6 +625,8 @@ run('uv', [
   bundledPython,
   '--target',
   mlxAudioSitePackages,
+  '--only-binary',
+  ':all:',
   '--no-deps',
   '--require-hashes',
   '--requirements',
@@ -878,6 +880,14 @@ if (
   fail(`The signed first-party runtime-pack catalog is invalid: ${JSON.stringify(packCatalog)}`);
 }
 
+const expectedMlxAudioVersions = {
+  'mlx-audio': mlxAudioPack.mlxAudio,
+  'mlx-lm': mlxAudioPack.mlxLm,
+  filelock: mlxAudioPack.filelock,
+  pillow: mlxAudioPack.pillow,
+  py3langid: mlxAudioPack.py3langid,
+  mlx: mlxFoundation.mlx,
+};
 const mlxAudioVersions = JSON.parse(
   capture(
     bundledPython,
@@ -894,19 +904,14 @@ const mlxAudioVersions = JSON.parse(
         `verify_audio_build(Path(${JSON.stringify(join(mlxAudioSitePackages, 'mlx_audio'))}))`,
         'from mlx_audio.tts.utils import load_model as load_tts',
         'from mlx_audio.stt.utils import load_model as load_stt',
-        "names=['mlx-audio','mlx-lm','pillow','mlx']",
+        'from mlx_audio.music.models import ace_music',
+        `names=${JSON.stringify(Object.keys(expectedMlxAudioVersions))}`,
         'print(json.dumps({name:version(name) for name in names}))',
       ].join(';'),
     ],
     isolatedPythonEnvironment(),
   ),
 );
-const expectedMlxAudioVersions = {
-  'mlx-audio': mlxAudioPack.mlxAudio,
-  'mlx-lm': mlxAudioPack.mlxLm,
-  pillow: mlxAudioPack.pillow,
-  mlx: mlxFoundation.mlx,
-};
 if (JSON.stringify(mlxAudioVersions) !== JSON.stringify(expectedMlxAudioVersions)) {
   fail(`MLX-Audio versions differ from runtime-spec.json: ${JSON.stringify(mlxAudioVersions)}`);
 }
@@ -954,6 +959,14 @@ if (mlxFoundationVersions.mlx !== mlxFoundation.mlx) {
     `MLX foundation version differs from runtime-spec.json: ${JSON.stringify(mlxFoundationVersions)}`,
   );
 }
+const expectedMfluxVersions = {
+  mflux: mfluxPack.mflux,
+  mlx: mlxFoundation.mlx,
+  torch: mfluxPack.torch,
+  transformers: mfluxPack.transformers,
+  'huggingface-hub': mfluxPack.huggingfaceHub,
+  pillow: mfluxPack.pillow,
+};
 const mfluxVersions = JSON.parse(
   capture(
     bundledPython,
@@ -967,20 +980,14 @@ const mfluxVersions = JSON.parse(
         `sys.path[:0]=[${JSON.stringify(mlxFoundationSitePackages)},${JSON.stringify(mfluxSitePackages)}]`,
         `site.addsitedir(${JSON.stringify(mlxFoundationSitePackages)})`,
         `site.addsitedir(${JSON.stringify(mfluxSitePackages)})`,
-        "names=['mflux','mlx','torch','transformers','pillow']",
+        'from transformers import AutoTokenizer',
+        `names=${JSON.stringify(Object.keys(expectedMfluxVersions))}`,
         'print(json.dumps({name:version(name) for name in names}))',
       ].join(';'),
     ],
     isolatedPythonEnvironment(),
   ),
 );
-const expectedMfluxVersions = {
-  mflux: mfluxPack.mflux,
-  mlx: mlxFoundation.mlx,
-  torch: mfluxPack.torch,
-  transformers: mfluxPack.transformers,
-  pillow: mfluxPack.pillow,
-};
 if (JSON.stringify(mfluxVersions) !== JSON.stringify(expectedMfluxVersions)) {
   fail(`MFlux adapter versions differ from runtime-spec.json: ${JSON.stringify(mfluxVersions)}`);
 }

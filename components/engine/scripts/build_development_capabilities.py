@@ -39,8 +39,13 @@ def main():
                 )
             )
         )
+        torch_abi = ".".join(runtime_spec["torch"].split(".")[:2])
         foundation["payload"].update(
-            version="1.4.0", dependencyClosure="oryn-engine-py312-torch2.15-tf5.24.1-ct2-4.9.1"
+            version="1.5.0",
+            dependencyClosure=(
+                f"oryn-engine-py312-torch{torch_abi}"
+                f"-tf{runtime_spec['transformers']}-ct2-{runtime_spec['ctranslate2']}"
+            ),
         )
         foundation["payload"]["formats"] = sorted(
             set(foundation["payload"]["formats"]) | {"ctranslate2", "torch-numeric-zip"}

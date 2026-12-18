@@ -173,8 +173,10 @@ def inspect_descriptor(
     architectures = config.get("architectures") or ["unknown"]
     if source_kind == "diffusers":
         architectures = [config.get("_class_name", "unknown")]
-    elif source_kind in {"mlx", "mlx-audio"}:
+    elif source_kind == "mlx":
         architectures = [config.get("model_type") or config.get("architecture") or "unknown"]
+    elif source_kind == "mlx-audio":
+        architectures = [mlx_audio_tasks.architecture(config) or "unknown"]
     elif source_kind == "transformers" and task == "keypoint-detection":
         # The generated Auto mapping binds this task by native model_type; older
         # checkpoints retain the upstream class name from before its rename.

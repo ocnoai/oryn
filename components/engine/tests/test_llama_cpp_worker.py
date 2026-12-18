@@ -326,12 +326,12 @@ def test_every_admitted_template_is_allowed_by_the_public_protocol():
 @pytest.mark.parametrize(
     ("line", "valid"),
     [
-        ("version: 1.1.0-dev (build 12774, commit 171527522)", True),
-        ("version: 1.1.0 (build 12774, commit 171527522)", True),
+        ("version: 1.2.0-dev (build 13368, commit 7b923e60a)", True),
+        ("version: 1.2.0 (build 13368, commit 7b923e60a)", True),
         ("version: 1.0.0-dev (build 12359, commit b1b770d90)", False),
-        ("version: 1.1.0-dev (build 12359, commit 171527522)", False),
-        ("version: 1.1.0-dev (build 12774, commit b1b770d90)", False),
-        ("version: 12774 (171527522)", False),
+        ("version: 1.2.0-dev (build 12359, commit 7b923e60a)", False),
+        ("version: 1.2.0-dev (build 13368, commit b1b770d90)", False),
+        ("version: 13368 (7b923e60a)", False),
     ],
 )
 def test_probe_accepts_only_the_pinned_native_identity(tmp_path, line, valid):

@@ -120,3 +120,20 @@ def test_catalog_binds_reviewed_companion_data_to_families_and_aliases(tmp_path)
     ]
     assert models["kitten"]["requiredFiles"] == ["voices.npz"]
     assert models["soprano"]["requiredFiles"] == ["tokenizer.json", "tokenizer_config.json"]
+
+
+def test_catalog_adds_only_reviewed_music_layouts(tmp_path):
+    for category in ("tts", "stt"):
+        (tmp_path / category / "models").mkdir(parents=True)
+        source(tmp_path, f"{category}/utils.py", "MODEL_REMAPPING = {}\n")
+    source(tmp_path, "music/utils.py", 'MODEL_REMAPPING = {"other": "another_model"}\n')
+    for family in ("ace_music", "another_model"):
+        source(
+            tmp_path,
+            f"music/models/{family}/__init__.py",
+            "class Model:\n    def generate(self, text, lyrics='', duration=30, seed=None): pass\n",
+        )
+    music = builder().build_catalog(tmp_path, "0.6.11")["models"]["text-to-audio"]
+    assert set(music) == {"ace_music"}
+    assert music["ace_music"]["category"] == "music"
+    assert music["ace_music"]["parameters"] == ["text", "lyrics", "duration", "seed"]

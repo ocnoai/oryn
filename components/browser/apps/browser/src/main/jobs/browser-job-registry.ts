@@ -27,6 +27,7 @@ import type {
   BrowserModelSession,
   BrowserModelSessionRegistry,
 } from '../model-resolution/browser-model-sessions';
+import type { LocalAIOperationRetry, OperationAttempt } from '../model-resolution/local-ai-operation-retry';
 
 interface EngineJobClient {
   readonly engineInstanceId?: string;
@@ -55,6 +56,7 @@ interface BrowserJobRecord {
   inputPreview?: string;
   progressStage?: string;
   progress?: number;
+  hasStreamedText?: boolean;
   queue?: { position: number; jobsAhead: number; reason: string };
   cancellationRequested: boolean;
   cancellationReason?: 'website' | 'user';
@@ -131,11 +133,16 @@ export class BrowserJobRegistry extends EventEmitter {
     engine.on('state-changed', this.engineStateListener);
   }
 
-  async invoke(owner: BrowserCallerContext, request: unknown): Promise<EngineJobReference> {
+  async invoke(
+    owner: BrowserCallerContext,
+    request: unknown,
+    operations?: Pick<LocalAIOperationRetry, 'assertActive' | 'addJob'>,
+  ): Promise<EngineJobReference> {
     this.pruneTerminalJobs();
     this.enforceOriginQuota(owner.origin);
     const invocation = validateInvocation(request);
     const session = this.sessions.requireOwned(invocation.sessionId, owner);
+    if (session.retry) operations?.assertActive(session.retry);
     validateStructuredInput(invocation.input);
     invocation.input = structuredClone(invocation.input);
     if (session.taskProfile) {
@@ -192,6 +199,7 @@ export class BrowserJobRegistry extends EventEmitter {
     };
     record.activityId = this.activity.create(activityRecord(record, invocation.input));
     this.jobs.set(jobId, record);
+    if (session.retry) operations?.addJob(session.retry, jobId);
     this.emitActivity();
     try {
       const reference = await this.engine.createJob(
@@ -200,8 +208,11 @@ export class BrowserJobRegistry extends EventEmitter {
         invocation.input,
         lease?.bindings ?? [],
       );
-      record.state = reference.state;
-      record.queue = reference.queue;
+      // The runtime can report progress before replying to job.create.
+      if (record.state === 'created') {
+        record.state = reference.state;
+        record.queue = reference.queue;
+      }
       this.emitActivity();
       return reference;
     } catch (error) {
@@ -226,6 +237,13 @@ export class BrowserJobRegistry extends EventEmitter {
     const record = this.jobs.get(jobId);
     if (!record) throw new BrowserJobError('JOB_NOT_OWNED');
     await this.cancel(record, 'user');
+  }
+
+  async cancelOperation(attempt: OperationAttempt): Promise<void> {
+    await Promise.all([...this.jobs.values()]
+      .filter((record) => record.session.retry?.id === attempt.id &&
+        record.session.retry.attempt === attempt.attempt && !isTerminal(record.state))
+      .map((record) => this.cancel(record, 'user')));
   }
 
   async cancelAllForOrigin(origin: string): Promise<void> {
@@ -489,6 +507,10 @@ export class BrowserJobRegistry extends EventEmitter {
     const event = publicEvent(transformed);
     const state = eventState(transformed);
     if (state) record.state = state;
+    if (transformed.event === 'job.state') {
+      record.progressStage = undefined;
+      record.progress = undefined;
+    }
     if (record.state !== 'queued') record.queue = undefined;
     if (transformed.event === 'job.queue.updated' || transformed.event === 'job.state') {
       const queue = queueStatus(transformed.data);
@@ -501,6 +523,22 @@ export class BrowserJobRegistry extends EventEmitter {
           : undefined;
       record.progress =
         typeof transformed.data.progress === 'number' ? transformed.data.progress : undefined;
+    }
+    if (
+      transformed.event === 'job.output.delta' &&
+      !record.hasStreamedText &&
+      ['running', 'streaming'].includes(record.state) &&
+      record.session.capabilities.task === 'text-generation' &&
+      ['text', 'reasoning'].includes(transformed.data.channel) &&
+      typeof transformed.data.delta === 'string' &&
+      transformed.data.delta.length > 0
+    ) {
+      // Some text runtimes stream without sending a generation-stage event.
+      record.hasStreamedText = true;
+      if (record.progressStage !== 'generating') {
+        record.progressStage = 'generating';
+        record.progress = undefined;
+      }
     }
     if (isTerminal(record.state)) {
       if (this.engine.engineInstanceId) {

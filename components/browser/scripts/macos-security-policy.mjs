@@ -3,6 +3,7 @@ import { closeSync, lstatSync, openSync, readSync, readdirSync, realpathSync } f
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FuseState, FuseV1Options, FuseVersion } from './macos-packaging-dependencies.mjs';
+import { savedPasswordsEntitlements } from './saved-passwords-provisioning.mjs';
 
 export const browserRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const mainExecutable = 'Contents/MacOS/Oryn Browser';
@@ -110,19 +111,25 @@ export function entitlementFile(app, path) {
   return join(browserRoot, 'apps/browser/build', name);
 }
 
-export function assertEntitlements(path, entitlements, { executable = true } = {}) {
+export function assertEntitlements(
+  path,
+  entitlements,
+  { executable = true, savedPasswordsTeam } = {},
+) {
   if (!entitlements || typeof entitlements !== 'object' || Array.isArray(entitlements))
     throw new Error(`Missing or invalid entitlements: ${path || 'main app'}.`);
-  const actual = Object.keys(entitlements).sort();
+  const actual = Object.keys(entitlements);
   // codesign omits entitlement blobs on dylibs/framework code. They cannot
   // receive process grants; still reject any unexpected entitlement if present.
-  const expected =
-    !executable && path !== mainExecutable && actual.length === 0
-      ? []
-      : expectedEntitlements(path).sort();
+  const standard =
+    !executable && path !== mainExecutable && actual.length === 0 ? [] : expectedEntitlements(path);
+  const expected = Object.fromEntries(standard.map((key) => [key, true]));
+  if (savedPasswordsTeam && (path === '' || path === mainExecutable)) {
+    Object.assign(expected, savedPasswordsEntitlements(savedPasswordsTeam));
+  }
   if (
-    JSON.stringify(expected) !== JSON.stringify(actual) ||
-    actual.some((key) => entitlements[key] !== true)
+    Object.keys(expected).length !== actual.length ||
+    Object.entries(expected).some(([key, value]) => entitlements[key] !== value)
   )
     throw new Error(`Unexpected entitlements: ${path || 'main app'}.`);
 }

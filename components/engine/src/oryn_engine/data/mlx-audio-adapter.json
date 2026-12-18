@@ -18,6 +18,7 @@
     ],
     "taskContracts": [
       "speech-synthesis-v1",
+      "text-to-music-v1",
       "transcription-v1"
     ],
     "backends": [
@@ -59,7 +60,7 @@
   "integrity": {
     "algorithm": "rsa-sha256",
     "keyId": "oryn-sprint47-development-2026",
-    "digest": "deb2131c64e8a9508138804a27e3a0bfe6bc6ee572147e1f68c04182681d16da",
-    "signature": "SNp2cIV0LpOWNdwixJuT4uJ8uCf8CzybZEVGHrL3EcG37nOPjdFuFtP5pGth3Ant8XRYWFDJdQeCHXCNaJF+jurnKXbHNL1VcmJj+Euh4aaDdvrjIF3UAtNUr9N14Te/iek8zbhAb+10VH5e82+XIb70OxqQDpjsYoifsLWsCxlrrZomsXrX+BQmOVktur1AoZm4XAiuQuDFXPa//b8zL69wxyqzd2Xj+p8VVnAmK4qtzTbbM8+6+Q2yF55x5LqdWy2NH9ex4S4wNsJuxJcTtubAiaO0d7wbpl9JBSu4q+4LWDwUgtleGOG/RYD9a3ysQD2cq5REweidR1c8jyAdoTRBM93ItE/TCMwUQlKFWap4+Bxdqu9TTQo79fBCJkv2H+dzrR1eBZ7vwgdEorLXPHDJEODxTFmFyvpjYhyV9nUv/BgPRmbKvYd/EvPRfdQiXLBzxTqNfMTiJEmmieqPEvuA3TKM5kzK0y3nFStCQHqjM/yhvlCGIdGBURdJcr9Q"
+    "digest": "5dae71efe878056a560c1ad70db120186d96e31970c3e0a6d92c9d79745bc2a9",
+    "signature": "d/Xmeamh6UgEmON/EQOYA5pvqgjwSInwBjB8TGDJhMqSkyxOKc/BVgGMPnawgckk4tJe2d9Lz1uHwY0u7VsWmHFc6mdewor3z/DMyZaFLvj21qzUzTG3R4p3eXEH/B8BViqig2MT3Q+UFIsa8DY9NxzCPGEVJpNXrMk8/SMK/d/NsPFBgSBIKjQnxZgTr0BIRzSFmYGEwf8zjTYeHncDhjSwnlS+ibCKQD547/GOye/PCg6p8F9/BltiMuikkaIKCEqEBzbKfmfqMO9sz41SEtht6cdPMCISyaiqYODJIP3qONX3Rx9wB/DoSaviPLfZUqxMc9+wUoHJ7/Mv9oLLtU0PmFpasDdew0l+61skoTL9cUgY726rmz280zPJX3TFaEw+CVH25cYWxgR/Kivk2RjR+dWI7wSiQe9r+cwvUUZCOUOx87Pk/QdyUxCD7JAzip5wf/ZQC8fezsesqyckKsZMTE2gkP9Aq+OhX20jUu6JwBBZXtLnQOGWLnuqGWgq"
   }
 }

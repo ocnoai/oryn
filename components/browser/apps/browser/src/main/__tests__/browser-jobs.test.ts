@@ -826,6 +826,58 @@ function thinkingResult(requested = false) {
   };
 }
 
+it('reports token generation for chat runtimes that only send output deltas', async () => {
+  const { registry, engine } = setup('text-generation', thinkingProfile());
+  let reply!: () => void;
+  engine.createJob.mockImplementationOnce(
+    (jobId, sessionId) =>
+      new Promise((resolve) => {
+        reply = () => resolve({ jobId, sessionId, state: 'running' });
+      }),
+  );
+  const invocation = registry.invoke(owner, {
+    sessionId: 'session_one',
+    input: { messages: [{ role: 'user', content: 'Explain.' }] },
+  });
+  const [jobId, sessionId] = engine.createJob.mock.calls[0]!;
+  const send = async (event: string, sequence: number, data: Record<string, unknown>) => {
+    const delivered = once(registry, 'website-event');
+    engine.emit('job-event', {
+      v: 1,
+      type: 'event',
+      event,
+      timestamp: sequence,
+      data: { jobId, sessionId, sequence, ...data },
+    });
+    return (await delivered)[0].event;
+  };
+
+  await send('job.state', 1, { state: 'loading' });
+  await send('job.progress', 2, { stage: 'loading-model', progress: 0.05 });
+  reply();
+  await invocation;
+  expect(registry.activitySnapshot().jobs[0]).toMatchObject({
+    state: 'loading',
+    progressStage: 'loading-model',
+    progress: 0.05,
+  });
+
+  await send('job.state', 3, { state: 'running' });
+  expect(registry.activitySnapshot().jobs[0]?.progressStage).toBeUndefined();
+
+  const event = await send('job.output.delta', 4, { channel: 'reasoning', delta: 'Reasoning.' });
+  expect(event.data).toEqual({ channel: 'reasoning', delta: 'Reasoning.' });
+  expect(registry.activitySnapshot().jobs[0]).toMatchObject({
+    state: 'running',
+    progressStage: 'generating',
+  });
+
+  await send('job.progress', 5, { stage: 'finalizing-output' });
+  await send('job.output.delta', 6, { channel: 'text', delta: 'Answer.' });
+  expect(registry.activitySnapshot().jobs[0]?.progressStage).toBe('finalizing-output');
+  registry.dispose();
+});
+
 it('carries an unsupported thinking preference through the real broker validators and preserves response metadata', async () => {
   const { registry, engine, activity } = setup('text-generation', thinkingProfile());
   const reference = await registry.invoke(owner, {

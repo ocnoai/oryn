@@ -29,25 +29,34 @@ if (!expectedTeamId || !/^[A-Z0-9]{10}$/u.test(expectedTeamId)) {
   throw new Error('ORYN_APPLE_TEAM_ID must identify the expected signing team.');
 }
 
+const expectSavedPasswords = Boolean(process.env.ORYN_APPLE_SAVED_PASSWORDS_PROVISIONING_PROFILE);
 const identity = appPath === '-' ? undefined : await verifyApp(resolve(appPath));
 const temporaryDirectory = mkdtempSync(join(tmpdir(), 'oryn-release-verify-'));
+let savedPasswordsProvisioned;
 try {
   run('ditto', ['-x', '-k', resolve(zipPath), temporaryDirectory]);
   const appEntries = readdirSync(temporaryDirectory).filter((entry) => entry.endsWith('.app'));
   if (appEntries.length !== 1)
     throw new Error('The update ZIP must contain exactly one app bundle.');
   const zipIdentity = await verifyApp(join(temporaryDirectory, appEntries[0]));
+  savedPasswordsProvisioned = zipIdentity.savedPasswordsProvisioned;
   if (identity !== undefined && JSON.stringify(zipIdentity) !== JSON.stringify(identity))
     throw new Error('The distributed ZIP has a different application identity or version/build.');
 } finally {
   rmSync(temporaryDirectory, { recursive: true, force: true });
 }
 console.log(
-  `MACOS_RELEASE_RESULT ${JSON.stringify({ passed: true, signed: true, notarized: true, stapled: true, teamId: expectedTeamId, zipVerified: true })}`,
+  `MACOS_RELEASE_RESULT ${JSON.stringify({ passed: true, signed: true, notarized: true, stapled: true, teamId: expectedTeamId, zipVerified: true, savedPasswordsProvisioned })}`,
 );
 
 async function verifyApp(app) {
-  await verifyMacOSSecurity(app, { variant: 'release', expectedTeamId });
+  const { savedPasswordsProvisioned } = await verifyMacOSSecurity(app, {
+    variant: 'release',
+    expectedTeamId,
+  });
+  if (expectSavedPasswords && !savedPasswordsProvisioned) {
+    throw new Error('The requested Saved Passwords provisioning is missing from the release.');
+  }
   assertPackagedAppUpdateConfiguration(app, { expectedTeamId });
   run('codesign', [
     '--verify',
@@ -90,7 +99,12 @@ async function verifyApp(app) {
     .sort();
   if (!architectures.includes('arm64'))
     throw new Error('The signed application does not support arm64.');
-  return { ...versions, applicationId: 'ai.ocno.oryn.browser', architectures };
+  return {
+    ...versions,
+    applicationId: 'ai.ocno.oryn.browser',
+    architectures,
+    savedPasswordsProvisioned,
+  };
 }
 
 function plistValue(app, name) {

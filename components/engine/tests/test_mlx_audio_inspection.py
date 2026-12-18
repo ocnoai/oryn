@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,13 +11,14 @@ from oryn_protocol.schema import ProtocolSchemaStore
 from oryn_protocol.task_contracts import effective_input, validate_invocation
 from test_models import FakeHub
 
+from oryn_engine import mlx_audio_tasks
 from oryn_engine.capability_sources import framework_registry
 from oryn_engine.model_inspection import inspect_descriptor
 from oryn_engine.model_layouts import assess_layout
 from oryn_engine.models import ModelStore
 from oryn_engine.runtime.hardware import HardwareInfo
 from oryn_engine.runtime_packs.execution import PackRuntime
-from oryn_engine.runtime_routing import generated_pack_id
+from oryn_engine.runtime_routing import canonical_digest, generated_pack_id
 from oryn_engine.task_profiles import profile_for_execution
 
 SHA = "a" * 40
@@ -28,6 +30,116 @@ FISH_FILES = [
     "tokenizer.json",
     "tokenizer_config.json",
 ]
+
+
+@pytest.mark.parametrize("invalid", [None, "component", "weight", "missing"])
+def test_ace_music_admission_binds_components_and_ignores_alternate_weights(
+    tmp_path, monkeypatch, invalid
+):
+    task = mlx_audio_tasks.ACE_MUSIC_TASK
+    config = {
+        "model": "ace-music-v1-flash",
+        "code": "https://example.invalid/inert-source-reference",
+        "components": {
+            "lm": {
+                "role": "language model",
+                "precision": "bf16",
+                "loop_depths": [1, 2, 3],
+                "default_loop_depth": 2,
+            },
+            "dit": {"role": "dit"},
+            "decoder": {"role": "audio decoder"},
+            "drafter": {"role": "draft model"},
+        },
+    }
+    component_configs = {
+        name: {"fixture": name} for name in mlx_audio_tasks.ACE_MUSIC_COMPONENT_CONFIGS
+    }
+    monkeypatch.setattr(
+        mlx_audio_tasks,
+        "ACE_MUSIC_COMPONENT_DIGESTS",
+        {name: canonical_digest(data) for name, data in component_configs.items()},
+    )
+    if invalid == "component":
+        component_configs["dit/config.json"] = {"fixture": "changed"}
+
+    identities = {name: (100, "b" * 64) for name in mlx_audio_tasks.ACE_MUSIC_FILES}
+    expected_blob = hashlib.sha256(b"b" * 100).hexdigest()
+    monkeypatch.setattr(
+        mlx_audio_tasks,
+        "ACE_MUSIC_LFS_FILES",
+        {name: (100, expected_blob) for name in mlx_audio_tasks.ACE_MUSIC_LFS_FILES},
+    )
+    if invalid == "weight":
+        size, _ = identities["dit/weights.safetensors"]
+        identities["dit/weights.safetensors"] = (size, "a" * 64)
+    if invalid == "missing":
+        identities.pop("lm/loop/config.json")
+    identities.update(
+        (name, (100, "c" * 64))
+        for name in (
+            "lm-mlx-4bit/model.safetensors",
+            "lm/chat_template.jinja",
+            "drafter/model.safetensors",
+            "code.py",
+        )
+    )
+
+    class Hub(FakeHub):
+        def read_json(self, repository, revision, filename):
+            assert revision == SHA
+            return config if filename == "config.json" else component_configs[filename]
+
+    hub = Hub(
+        config=config,
+        pipeline_tag=None,
+        files=[(name, size, digest) for name, (size, digest) in identities.items()],
+    )
+    store = ModelStore(
+        tmp_path,
+        hub=hub,
+        runtime_available=True,
+        runtime_planning_state_provider=lambda: ("balanced", 64 * 1024**3),
+    )
+    monkeypatch.setattr(
+        store, "_hardware_info", lambda: HardwareInfo("darwin", "arm64", [], "mps", True)
+    )
+    store._pack_runtime_locator = SimpleNamespace(
+        resolve=lambda _: PackRuntime(Path("/python"), None)
+    )
+    model = {"provider": "huggingface", "repository": "arbitrary/repository", "revision": "main"}
+    result = store.inspect(model)
+
+    assert hub.downloaded == []
+    assert result["executable"] is (invalid is None), result
+    if invalid is not None:
+        assert "MODEL_SUBSET_INCOMPLETE" in result["blockingReasons"] or (
+            "MODEL_METADATA_INVALID" in result["blockingReasons"]
+        )
+        return
+    assert result["technicalCapabilities"]["task"] == task
+    assert result["technicalCapabilities"]["architectures"] == ["ace_music"]
+    assert result["runtimePack"]["packId"] == "oryn.mlx-audio"
+    assert result["taskProfile"]["contract"]["id"] == "text-to-music-v1"
+    assert result["taskProfile"]["features"] == {
+        "audioOutput": "supported",
+        "lyrics": "supported",
+        "deterministicSeed": "supported",
+    }
+    assert result["taskProfile"]["parameters"]["lyrics"]["valueSchema"]["allOf"][1] == {
+        "maxLength": mlx_audio_tasks.ACE_MUSIC_MAX_LYRICS
+    }
+    assert {file["name"] for file in result["selectedFiles"]} == set(
+        mlx_audio_tasks.ACE_MUSIC_FILES
+    )
+    ProtocolSchemaStore().validator("candidateExecutionProfile").validate(result)
+    store.install("install_ace_music_test", model)
+    assert sorted(hub.downloaded) == list(mlx_audio_tasks.ACE_MUSIC_FILES)
+    installed = store.installed_record(result["model"])
+    candidate_id = result["runtimePlan"]["selected"]["candidateId"]
+    offer_files = installed["executionOffers"][candidate_id]["files"]
+    assert {file["name"] for file in offer_files} == set(mlx_audio_tasks.ACE_MUSIC_FILES)
+    assert {file["blobId"] for file in offer_files} == {expected_blob}
 
 
 def inspect(

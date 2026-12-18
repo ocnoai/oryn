@@ -72,6 +72,7 @@
   --motion-duration-normal: 180ms;
   --motion-duration-slow: 240ms;
   --motion-duration-emphasis: 320ms;
+  --focus-ring-width: 2px;
 
   --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --motion-ease-enter: cubic-bezier(0, 0, 0.2, 1);
@@ -523,7 +524,7 @@
 /* ========================================================================== */
 
 :where(button, a, input, textarea, select, [tabindex]):focus-visible {
-  outline: 2px solid var(--color-focus-ring);
+  outline: var(--focus-ring-width) solid var(--color-focus-ring);
   outline-offset: 2px;
 }
 
@@ -534,11 +535,22 @@
 
 @media (prefers-reduced-motion: reduce) {
   :root {
+    --motion-duration-instant: 0ms;
     --motion-duration-fast: 0ms;
     --motion-duration-normal: 0ms;
     --motion-duration-slow: 0ms;
     --motion-duration-emphasis: 0ms;
   }
+}
+
+:root[data-increase-contrast] {
+  --color-text-muted: var(--color-text-secondary);
+  --color-text-subtle: var(--color-text-secondary);
+  --color-border-subtle: var(--color-border-emphasis);
+  --color-border-default: var(--color-border-emphasis);
+  --color-border-strong: var(--color-text-muted);
+  --color-focus-ring: var(--color-text-link);
+  --focus-ring-width: 3px;
 }
 
 /* ========================================================================== */

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeSession, electronDouble, installFixture, page } from './security-audit-ipc-fixture';
 import { IPC, type SiteContext } from '../../shared/ipc';
 import { BrowserDataService } from '../data/browser-data-service';
+import { dataForPrivateWindow } from '../data/private-window-data';
 import { parseCertificateChain, type ConnectionSecuritySnapshot } from '../connection-security';
 import { installIpcHandlers } from '../ipc-handlers';
 
@@ -257,6 +258,72 @@ describe('capture Stop cannot act on replacement capture authority', () => {
 });
 
 describe('private organization commands cannot mutate ordinary windows', () => {
+  it('saves bookmarks only from the requesting window, including deliberate private saves', () => {
+    const fixture = setup();
+    const normalData = fixture.data;
+    const privateData = dataForPrivateWindow(normalData);
+    const normalTrusted = { id: 1000, mainFrame: {} };
+    const normal = {
+      isTrustedUIWebContents: (contents: unknown) => contents === normalTrusted,
+      tabs: {
+        getTabs: () => [{ title: 'Regular tab', url: 'https://regular.example/' }],
+      },
+    };
+    const privatePage = fixture.pages[0]!;
+    Object.assign(fixture.controller, { isPrivate: true });
+    Object.assign(fixture.controller.tabs, {
+      getTabs: () => [
+        { title: 'New tab', url: 'oryn://new-tab/' },
+        { title: 'Private tab', url: 'https://private.example/', webContentsId: privatePage.id },
+      ],
+    });
+    fixture.cleanup();
+    const remove = installIpcHandlers(
+      fixture.controller as never,
+      {} as never,
+      fixture.callers as never,
+      normalData,
+      {} as never,
+      {} as never,
+      new EventEmitter() as never,
+      {} as never,
+      new EventEmitter() as never,
+      {} as never,
+      {} as never,
+      new EventEmitter() as never,
+      {} as never,
+      {
+        all: () => [normal, fixture.controller] as never,
+        data: (owner) => (owner === (normal as unknown) ? normalData : privateData),
+        create: async () => undefined,
+      },
+    );
+    cleanups.push(remove);
+    const bookmark = electronDouble.handlers.get(IPC.browserBookmarkCommand)!;
+    bookmark(
+      { sender: normalTrusted, senderFrame: normalTrusted.mainFrame },
+      { type: 'save-all-tabs', title: 'Ordinary window' },
+    );
+    expect(() =>
+      bookmark(
+        { sender: privatePage, senderFrame: privatePage.mainFrame },
+        { type: 'save-all-tabs' },
+      ),
+    ).toThrow('TRUSTED_BROWSER_UI_REQUIRED');
+    expect(normalData.bookmarks.list()).toEqual([
+      expect.objectContaining({ kind: 'folder', title: 'Ordinary window' }),
+      expect.objectContaining({ kind: 'bookmark', url: 'https://regular.example/' }),
+    ]);
+
+    fixture.invoke(IPC.browserBookmarkCommand, { type: 'save-all-tabs', title: 'Private window' });
+    const bookmarks = normalData.bookmarks.list();
+    const savedPrivate = bookmarks.find((node) => node.title === 'Private window')!;
+    expect(bookmarks.filter((node) => node.parentId === savedPrivate.bookmarkId)).toEqual([
+      expect.objectContaining({ kind: 'bookmark', url: 'https://private.example/' }),
+    ]);
+    expect(normalData.history.search()).toEqual([]);
+  });
+
   it('rejects all cross-window workspace operations before closing, recovering or changing normal stores', async () => {
     const fixture = setup();
     const normalData = new BrowserDataService(join(fixture.root, 'normal-profile'));

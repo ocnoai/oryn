@@ -35,6 +35,17 @@ let profile: string;
 test.beforeAll(async () => {
   server = createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://fixture.test');
+    if (url.pathname === '/panel-focus') {
+      response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+      response.end(`<!doctype html><html lang="en"><title>Panel focus fixture</title><body>
+        <button id="target" style="position:fixed;left:40px;top:48px;width:160px;height:40px">Page click target</button>
+        <output id="count">0</output>
+        <script>document.querySelector('#target').addEventListener('click', () => {
+          const count = document.querySelector('#count');
+          count.textContent = Number(count.textContent) + 1;
+        });</script></body></html>`);
+      return;
+    }
     if (url.pathname === '/embedded-parent') {
       const embedded = new URL(base);
       embedded.hostname = 'localhost';
@@ -189,6 +200,9 @@ async function launch(additionalArguments: string[] = [], entry = resolve('.')):
   });
   await expect.poll(() => mainChromePages().length).toBe(1);
   chrome = mainChromePages()[0]!;
+  if (test.info().title.startsWith('S67-01')) {
+    chrome.on('pageerror', (error) => process.stderr.write(`${error.stack ?? error.message}\n`));
+  }
   await expect(chrome.getByLabel('Browser controls')).toBeVisible();
 }
 
@@ -286,6 +300,132 @@ async function filesContainingToken(directory: string, token: string): Promise<s
   }
   return found;
 }
+
+test('S68 unprovisioned settings fail closed and private windows have no vault access', async () => {
+  await menu(chrome, 'Browser settings');
+  const saved = chrome.getByRole('region', { name: 'Saved passwords', exact: true });
+  await expect(saved.getByRole('alert')).toContainText('macOS Keychain provisioning');
+  await expect(saved.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+  await expect(saved.getByRole('button', { name: 'Add login' })).toHaveCount(0);
+  await expect(chrome.getByRole('button', { name: 'Fill password', exact: true })).toHaveCount(0);
+  expect(await chrome.evaluate(() => window.browser.listSavedLogins())).toEqual({
+    available: false,
+    logins: [],
+    reason: 'unprovisioned',
+  });
+
+  await chrome.keyboard.press('Escape');
+  const owner = await newPrivate();
+  await menu(owner, 'Browser settings');
+  await expect(owner.getByRole('dialog', { name: 'Browser settings', exact: true })).toBeVisible();
+  await expect(owner.getByRole('region', { name: 'Saved passwords', exact: true })).toHaveCount(0);
+  await expect(owner.evaluate(() => window.browser.listSavedLogins())).rejects.toThrow(
+    'SAVED_LOGINS_UNAVAILABLE',
+  );
+});
+
+test('S67-01 utility panels focus useful controls and Escape restores the current invoker', async () => {
+  await navigate(chrome, `${base}/panel-focus`);
+  const menuButton = chrome.getByRole('button', { name: 'Browser menu', exact: true });
+  const expectPanel = async (label: string, initialControl: string) => {
+    const sheet = chrome.getByRole('dialog', { name: label, exact: true });
+    await expect(sheet).toBeVisible();
+    expect(await sheet.getAttribute('aria-modal')).toBeNull();
+    await expect(sheet.getByLabel(initialControl, { exact: true })).toBeFocused();
+    return sheet;
+  };
+
+  await menuButton.press('Enter');
+  await chrome.getByRole('menuitem', { name: 'Browser settings', exact: true }).press('Enter');
+  let sheet = await expectPanel('Browser settings', 'Browser theme');
+  await chrome.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(menuButton).toBeFocused();
+
+  const sidebar = application
+    .context()
+    .pages()
+    .find((page) => page.url().endsWith('?surface=sidebar'))!;
+  const rail = sidebar.getByRole('navigation', { name: 'Browser tools' });
+  await rail.getByRole('button', { name: 'History', exact: true }).click();
+  const history = await expectPanel('Browsing History', 'Search history');
+  const bookmarks = rail.getByRole('button', { name: 'Favorites & Bookmarks' });
+  await bookmarks.click();
+  sheet = await expectPanel('Bookmarks', 'Search bookmarks');
+  await expect(history).toHaveCount(0);
+  await chrome.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(bookmarks).toBeFocused();
+  await expect.poll(() => sidebar.evaluate(() => document.hasFocus())).toBe(true);
+  await sidebar.keyboard.press('Enter');
+  sheet = await expectPanel('Bookmarks', 'Search bookmarks');
+  await chrome.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+
+  const downloads = chrome.getByRole('button', { name: 'Downloads', exact: true });
+  await downloads.click();
+  sheet = chrome.getByRole('dialog', { name: 'Downloads', exact: true });
+  await expect(sheet.getByRole('button', { name: 'Choose download folder' })).toBeFocused();
+  await chrome.keyboard.press('Escape');
+  await expect(downloads).toBeFocused();
+
+  const site = chrome.getByRole('button', { name: 'Site controls', exact: true });
+  await site.click();
+  sheet = chrome.getByRole('dialog', { name: 'Site controls', exact: true });
+  await expect(sheet.getByRole('combobox', { name: 'camera', exact: true })).toBeFocused();
+  await chrome.keyboard.press('Escape');
+  await expect(site).toBeFocused();
+
+  const localAI = chrome.getByRole('button', { name: 'Local AI activity', exact: true });
+  await localAI.click();
+  sheet = chrome.getByRole('dialog', { name: 'Oryn Local AI', exact: true });
+  await expect(sheet.getByRole('button', { name: 'Running', exact: true })).toBeFocused();
+  await chrome.keyboard.press('Escape');
+  await expect(localAI).toBeFocused();
+});
+
+test('S67-01 backdrop forwards one page click while a modal blocks it and contains keyboard focus', async () => {
+  const page = await navigate(chrome, `${base}/panel-focus`);
+  const menuButton = chrome.getByRole('button', { name: 'Browser menu', exact: true });
+  const history = chrome.getByRole('dialog', { name: 'Browsing History', exact: true });
+  const target = page.getByRole('button', { name: 'Page click target', exact: true });
+  const openHistory = async () => {
+    await menuButton.click();
+    await chrome.getByRole('menuitem', { name: 'History', exact: true }).click();
+    await expect(history.getByLabel('Search history')).toBeFocused();
+  };
+  await openHistory();
+  const overlay = await chrome.locator('.ui-sheet-layer').boundingBox();
+  const hit = await target.boundingBox();
+  if (!overlay || !hit) throw new Error('Click-through fixture bounds are unavailable');
+  const point = { x: hit.x + hit.width / 2, y: overlay.y + hit.y + hit.height / 2 };
+  await chrome.mouse.click(point.x, point.y);
+  await expect(history).toHaveCount(0);
+  await expect(page.locator('#count')).toHaveText('1');
+  await expect(target).toBeFocused();
+  await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
+
+  await openHistory();
+  const clear = history.getByRole('button', { name: 'Clear history', exact: true });
+  await clear.click();
+  const modal = chrome.getByRole('dialog', { name: 'Clear Browsing History', exact: true });
+  await expect(modal.getByRole('button', { name: 'Last hour', exact: true })).toBeFocused();
+  await chrome.mouse.click(point.x, point.y);
+  await expect(modal).toBeVisible();
+  await expect(page.locator('#count')).toHaveText('1');
+  for (let index = 0; index < 7; index++) {
+    await chrome.keyboard.press('Tab');
+    await expect
+      .poll(() => modal.evaluate((element) => element.contains(document.activeElement)))
+      .toBe(true);
+  }
+  await chrome.keyboard.press('Escape');
+  await expect(modal).toHaveCount(0);
+  await expect(clear).toBeFocused();
+  await chrome.keyboard.press('Escape');
+  await expect(menuButton).toBeFocused();
+  await expect(page.locator('#count')).toHaveText('1');
+});
 
 test('S64-04 Open file control preserves the local-file boundary and shows Local file connection state', async ({}, info) => {
   const directory = join(profile, 'user-documents');
@@ -466,7 +606,7 @@ test('S64-10 crash recovery retries journal cleanup without restoring private br
   ).toEqual([]);
 });
 
-test('S64-08/09 Settings previews, cancels and confirms copied Chrome and selective Safari imports', async ({}, info) => {
+test('S64-08/09 and S68-05 Settings imports Chrome and Safari browsing data without opening Chrome passwords', async ({}, info) => {
   const fixtureHome = join(profile, 'browser-import-fixture-home');
   const source = join(fixtureHome, 'Library', 'Application Support', 'Google', 'Chrome');
   const selectedProfile = join(source, 'Default');
@@ -505,6 +645,8 @@ test('S64-08/09 Settings previews, cancels and confirms copied Chrome and select
     }),
   );
   const database = new DatabaseSync(join(selectedProfile, 'History'));
+  const credentials = new DatabaseSync(join(selectedProfile, 'Login Data'));
+  const chromePasswordSentinel = `dummy-chrome-password-${randomUUID()}`;
   try {
     database.exec(
       'PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT); CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER)',
@@ -522,6 +664,15 @@ test('S64-08/09 Settings previews, cancels and confirms copied Chrome and select
     visit.run(2, 1, timestamp);
     visit.run(3, 1, timestamp + 1000n);
     visit.run(4, 2, timestamp);
+    credentials.exec(
+      'PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE logins (origin_url TEXT, username_value TEXT, password_value BLOB)',
+    );
+    credentials
+      .prepare('INSERT INTO logins VALUES (?, ?, ?)')
+      .run('https://credential.s68.test/', 'fixture-account', Buffer.from(chromePasswordSentinel));
+    const credentialFiles = ['Login Data', 'Login Data-wal', 'Login Data-shm'].map((name) =>
+      join(selectedProfile, name),
+    );
     const originals = [
       join(source, 'Local State'),
       ...['Bookmarks', 'Preferences', 'History', 'History-wal', 'History-shm'].map((name) =>
@@ -529,20 +680,66 @@ test('S64-08/09 Settings previews, cancels and confirms copied Chrome and select
       ),
     ];
     for (const path of originals) await chmod(path, 0o400);
-    const hashes = async () =>
+    const hashes = async (paths = originals) =>
       Promise.all(
-        originals.map(async (path) =>
+        paths.map(async (path) =>
           createHash('sha256')
             .update(await readFile(path))
             .digest('hex'),
         ),
       );
     const originalHashes = await hashes();
+    const originalCredentialHashes = await hashes(credentialFiles);
+    for (const path of credentialFiles) await chmod(path, 0o000);
 
-    // Native main-process fixture changes only this spawned process's browser discovery home.
-    // No host environment, production import service, parser or trusted UI call is replaced.
+    // Restrict discovery to this process's synthetic home and observe filesystem calls without
+    // replacing the importer, snapshot worker or trusted UI.
     const importedHome = await application.evaluate((_electron, home) => {
       const os = process.getBuiltinModule('node:os');
+      const fs = process.getBuiltinModule('node:fs');
+      const promises = process.getBuiltinModule('node:fs/promises');
+      const { basename } = process.getBuiltinModule('node:path');
+      const observed = new Set<string>();
+      const fixtureFiles = new Set([
+        'Local State',
+        'Bookmarks',
+        'History',
+        'History-wal',
+        'History-shm',
+        'Preferences',
+        'Login Data',
+        'Login Data-wal',
+        'Login Data-shm',
+      ]);
+      const observe = <T extends (...args: never[]) => unknown>(
+        method: T,
+        directoryCopy = false,
+      ): T =>
+        new Proxy(method, {
+          apply(target, receiver, args) {
+            if (directoryCopy && typeof args[0] === 'string' && args[0].endsWith('/Chrome/Default'))
+              observed.add('Chrome profile directory copy');
+            for (const path of args.slice(0, 2)) {
+              if (typeof path !== 'string') continue;
+              const name = basename(path);
+              if (fixtureFiles.has(name)) observed.add(name);
+            }
+            return Reflect.apply(target, receiver, args);
+          },
+        });
+      fs.open = observe(fs.open);
+      fs.openSync = observe(fs.openSync);
+      fs.readFile = observe(fs.readFile);
+      fs.readFileSync = observe(fs.readFileSync);
+      fs.copyFile = observe(fs.copyFile);
+      fs.copyFileSync = observe(fs.copyFileSync);
+      fs.cp = observe(fs.cp, true);
+      fs.cpSync = observe(fs.cpSync, true);
+      promises.open = observe(promises.open);
+      promises.readFile = observe(promises.readFile);
+      promises.copyFile = observe(promises.copyFile);
+      promises.cp = observe(promises.cp, true);
+      Object.assign(globalThis, { orynImportFixtureFilesObserved: observed });
       os.homedir = () => home;
       process.getBuiltinModule('node:module').syncBuiltinESMExports();
       return os.homedir();
@@ -574,6 +771,7 @@ test('S64-08/09 Settings previews, cancels and confirms copied Chrome and select
     await settings
       .getByLabel('Browser and profile')
       .selectOption({ label: 'Google Chrome — Fixture Profile' });
+    await expect(settings.getByRole('checkbox', { name: /password/iu })).toHaveCount(0);
     await expect(settings.getByRole('checkbox', { name: 'Bookmarks', exact: true })).toBeChecked();
     await expect(
       settings.getByRole('checkbox', { name: 'Browsing history', exact: true }),
@@ -632,6 +830,24 @@ test('S64-08/09 Settings previews, cancels and confirms copied Chrome and select
     expect(history.some((entry) => entry.url === `${base}/ordinary`)).toBe(true);
     expect(JSON.parse((await store('appearance.json'))!).searchProvider).toBe('bing');
     expect(await hashes()).toEqual(originalHashes);
+    const observed = await application.evaluate(() => [
+      ...(globalThis as typeof globalThis & { orynImportFixtureFilesObserved: Set<string> })
+        .orynImportFixtureFilesObserved,
+    ]);
+    expect(observed).toEqual(
+      expect.arrayContaining([
+        'Local State',
+        'Bookmarks',
+        'History',
+        'History-wal',
+        'History-shm',
+        'Preferences',
+      ]),
+    );
+    expect(observed.filter((name) => name.startsWith('Login Data'))).toEqual([]);
+    expect(observed).not.toContain('Chrome profile directory copy');
+    for (const path of credentialFiles) await chmod(path, 0o400);
+    expect(await hashes(credentialFiles)).toEqual(originalCredentialHashes);
 
     const safari = join(fixtureHome, 'safari-export');
     await mkdir(safari);
@@ -684,8 +900,10 @@ test('S64-08/09 Settings previews, cancels and confirms copied Chrome and select
     expect((await store('history.json'))!).toContain('https://safari-history.s64.test/');
     for (const value of await Promise.all(
       ['bookmarks.json', 'history.json', 'appearance.json'].map(store),
-    ))
+    )) {
       expect(value).not.toContain(password);
+      expect(value).not.toContain(chromePasswordSentinel);
+    }
     expect(
       createHash('sha256')
         .update(await readFile(archive))
@@ -694,6 +912,7 @@ test('S64-08/09 Settings previews, cancels and confirms copied Chrome and select
     expect(await hashes()).toEqual(originalHashes);
     expect(await readdir(join(profile, 'browser-core', 'import-temp'))).toEqual([]);
   } finally {
+    credentials.close();
     database.close();
   }
 });
